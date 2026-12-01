@@ -8,6 +8,9 @@ from theater.constants.harness import HARNESS_MCP_TOOL_TIMEOUT_SECONDS
 
 CLAUDE_RECEIPT_EVENTS = ("SessionStart", "PreCompact")
 CLAUDE_THINKING_SUMMARIES_KEY: Final = "showThinkingSummaries"
+#: Fullscreen owns the mouse, so links and selection work under tmux `mouse on`.
+CLAUDE_TUI_KEY: Final = "tui"
+CLAUDE_TUI_DEFAULT: Final = "fullscreen"
 
 #: Claude moves MCP calls past this many ms to the background (default 120000, 0 disables).
 CLAUDE_MCP_AUTO_BACKGROUND_ENV: Final = "CLAUDE_CODE_MCP_AUTO_BACKGROUND_MS"

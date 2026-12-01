@@ -34,6 +34,8 @@ from .constants import (
     CLAUDE_MCP_AUTO_BACKGROUND_MS,
     CLAUDE_RECEIPT_EVENTS,
     CLAUDE_THINKING_SUMMARIES_KEY,
+    CLAUDE_TUI_DEFAULT,
+    CLAUDE_TUI_KEY,
 )
 from .hooks import ClaudeHook, ClaudeHookEntry, ClaudeSettings
 
@@ -76,18 +78,22 @@ def _claude_receipt_settings(participant_id: str, token_path: Path) -> ClaudeSet
     }
     entry: ClaudeHookEntry = {"hooks": [hook]}
     settings: ClaudeSettings = {"hooks": {event: [entry] for event in CLAUDE_RECEIPT_EVENTS}}
-    if not _user_configures_thinking_summaries():
+    user_keys = _user_settings_keys()
+    if CLAUDE_THINKING_SUMMARIES_KEY not in user_keys:
         settings[CLAUDE_THINKING_SUMMARIES_KEY] = True
+    if CLAUDE_TUI_KEY not in user_keys:
+        settings[CLAUDE_TUI_KEY] = CLAUDE_TUI_DEFAULT
     return settings
 
 
-def _user_configures_thinking_summaries() -> bool:
+def _user_settings_keys() -> frozenset[str]:
+    """Keys the user set in Claude's settings; unreadable settings count as none."""
     settings_path = claude_config_root() / "settings.json"
     try:
         settings = json.loads(settings_path.read_text(encoding="utf-8"))
     except (OSError, UnicodeError, json.JSONDecodeError):
-        return False
-    return isinstance(settings, dict) and CLAUDE_THINKING_SUMMARIES_KEY in settings
+        return frozenset()
+    return frozenset(settings) if isinstance(settings, dict) else frozenset()
 
 
 def plan_launch(context: LaunchContext) -> LaunchPlan:
