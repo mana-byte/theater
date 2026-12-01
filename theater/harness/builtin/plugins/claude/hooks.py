@@ -52,6 +52,7 @@ type ClaudeHookEvents = dict[str, list[ClaudeHookEntry]]
 class ClaudeSettings(TypedDict):
     hooks: ClaudeHookEvents
     showThinkingSummaries: NotRequired[bool]
+    tui: NotRequired[str]
 
 
 _HOOK_SOURCE = "claude-hook"

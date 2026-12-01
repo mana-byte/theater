@@ -1,4 +1,4 @@
-"""Claude launch planning: argv, MCP config, resume fork, hook settings and thinking defaults."""
+"""Claude launch planning: argv, MCP config, resume fork, hook settings and setting defaults."""
 
 from __future__ import annotations
 
@@ -16,6 +16,7 @@ from theater.harness import theater_mcp_servers
 from theater.harness.builtin.plugins.claude.constants import (
     CLAUDE_RECEIPT_EVENTS,
     CLAUDE_THINKING_SUMMARIES_KEY,
+    CLAUDE_TUI_KEY,
 )
 from theater.harness.builtin.plugins.claude.hooks import (
     NATIVE_HOOK_CHANNEL,
@@ -144,6 +145,31 @@ def test_launch_defaults_thinking_summaries_only_without_a_user_choice(
     assert set(launch_settings["hooks"]) == set(CLAUDE_RECEIPT_EVENTS)
     if resume is not None:
         assert [f"--resume={resume}", "--fork-session"] == plan.argv[4:6]
+
+
+@pytest.mark.parametrize(
+    ("user_settings", "expected"),
+    [
+        pytest.param(None, "fullscreen", id="absent"),
+        pytest.param('{"tui": "classic"}', None, id="user-classic"),
+        pytest.param("{malformed", "fullscreen", id="malformed"),
+    ],
+)
+def test_launch_defaults_fullscreen_tui_only_without_a_user_choice(
+    tmp_path, monkeypatch, user_settings: str | None, expected: str | None
+) -> None:
+    monkeypatch.setenv("THEATER_HOME", str(tmp_path / "theater-home"))
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    settings_path = tmp_path / "home" / ".claude" / "settings.json"
+    if user_settings is not None:
+        settings_path.parent.mkdir(parents=True)
+        settings_path.write_text(user_settings, encoding="utf-8")
+
+    plan = plan_launch(LaunchContext("claude-tui", "", tmp_path / "mcp.json", "manual"))
+    launch_settings_path = next(path for path in plan.files if path.name == "claude.settings.json")
+
+    assert json.loads(plan.files[launch_settings_path]).get(CLAUDE_TUI_KEY) == expected
 
 
 def test_launch_uses_nonempty_claude_config_dir_for_the_user_choice(tmp_path, monkeypatch) -> None:
