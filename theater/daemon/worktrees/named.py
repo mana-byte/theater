@@ -20,7 +20,7 @@ from theater.daemon.worktrees.paths import (
     named_worktree_path,
     validate_name,
 )
-from theater.daemon.worktrees.repository import _git, main_repo_root
+from theater.daemon.worktrees.repository import _git, main_repo_root, parallel_checkout
 from theater.daemon.worktrees.unique import WorktreeRemoveResult
 from theater.models import BadRequest
 
@@ -61,7 +61,7 @@ def create_named_worktree(
             f"{branch!r} does not; clean up the directory or pick a different name"
         )
 
-    args = ["git", "worktree", "add", "-b", branch, wt_path]
+    args = ["git", *parallel_checkout(repo_root), "worktree", "add", "-b", branch, wt_path]
     if base_branch:
         args.append(base_branch)
 
