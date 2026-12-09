@@ -239,7 +239,8 @@ async def test_a_truncated_transcript_is_re_read_from_the_top(registry, vibe_tre
     assert await until(lambda: bus_kinds(registry.store).count("agent.user") == 1)
 
     vibe_tree["transcript"].write_text("")
-    append(vibe_tree["transcript"], USER)
+    # Same length, new bytes: rewriting the identical bytes would be a mere touch, not news.
+    append(vibe_tree["transcript"], {**USER, "content": "do one thing"})
     assert await until(lambda: bus_kinds(registry.store).count("agent.user") == 2)
 
 
