@@ -701,7 +701,10 @@ rejects an inspection begun before it; false or omission does not invalidate.
 Controls refresh presence before reading native execution state, then recheck
 cached protection without yielding before reservation; neither fact may become
 stale while awaiting the other. Await coordination stays in `daemon/awaiting`,
-and RPC/MCP/régie only project daemon-owned decisions.
+and RPC/MCP/régie only project daemon-owned decisions. The state journal carries
+presence for display only: it records net changes, holds transient provider churn
+for up to the admission wait bound, and republishes any view a projection showed
+mid-churn; no safety decision reads it.
 
 Mutation admission refreshes only its target, independently of the background
 sweep. Per-target inspections are serialized; admission waits for a fresh cycle
