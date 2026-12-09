@@ -64,6 +64,8 @@ async def test_dirty_cleanup_refusal_then_explicit_force(
     )
     failed = await settled(operations, refused)
     assert failed.state == "failed"
+    assert failed.error is not None
+    assert failed.error["details"]["errors"][0].endswith("; workspace was dirty")
     assert service.get(reservation.workspace.workspace_id).state == "reconcile"
     assert dirty.exists()
 
