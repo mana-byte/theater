@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import subprocess
 import threading
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,6 +13,7 @@ from sqlalchemy import select
 
 from tests.support.provider_controls import online, provider_target
 from tests.support.workspace_services import git, make_repository, open_workspace_services, settled
+from theater.constants.worktree import GIT_WORKTREE_ADD_TIMEOUT_SECONDS
 from theater.daemon.operations.reconciliation import DurableEvidenceReconciler
 from theater.daemon.rpc.participants import terminate_participant
 from theater.daemon.runtime.public_recovery import (
@@ -74,6 +76,37 @@ async def test_dirty_cleanup_refusal_then_explicit_force(
     succeeded = await settled(operations, forced)
     assert succeeded.state == "succeeded"
     assert succeeded.result["branch_retained"] is True
+    assert not Path(reservation.workspace.path).exists()
+
+
+async def test_cleanup_gives_worktree_removal_the_time_its_creation_had(
+    repository: str, workspace_services, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _store, operations, service = workspace_services
+    reservation = await service.reserve(
+        WorkspaceRequest(cwd=repository, worktree=True), reservation_id="reservation-slow-remove"
+    )
+    service.release_usage(reservation.usage.usage_id, reason="participant_exit")
+    real_run = subprocess.run
+
+    def slow_remove(argv, **kwargs):
+        # Removal unlinks every file creation wrote: a large checkout needs about as long.
+        removing = argv[1:3] == ["worktree", "remove"]
+        if removing and kwargs["timeout"] < GIT_WORKTREE_ADD_TIMEOUT_SECONDS:
+            raise subprocess.TimeoutExpired(argv, kwargs["timeout"])
+        return real_run(argv, **kwargs)
+
+    monkeypatch.setattr(subprocess, "run", slow_remove)
+    accepted = service.cleanup(
+        client_id="operator-a",
+        actor_participant_id=None,
+        idempotency_key="cleanup-slow-remove",
+        params={"workspace_id": reservation.workspace.workspace_id},
+    )
+    await asyncio.gather(*operations.owned_tasks)
+
+    assert operations.get(str(accepted["operation_id"])).state == "succeeded"
+    assert service.get(reservation.workspace.workspace_id).state == WorkspaceState.REMOVED.value
     assert not Path(reservation.workspace.path).exists()
 
 

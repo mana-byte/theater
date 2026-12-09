@@ -21,7 +21,7 @@ from theater.harness.contracts.runtime import (
     RuntimeCapability,
     RuntimeSnapshot,
 )
-from theater.models import HumanPresent, JobState, StaleTarget
+from theater.models import HumanPresent, JobState, NotAddressable, StaleTarget, Status
 from theater.observability.catalog import LIFECYCLE_STAGE
 
 
@@ -51,6 +51,16 @@ class AdmissionControls(ControlHost):
                 self._gates.check_absent(participant_id)
                 return
         await self._gates.require_absent(participant_id)
+
+    def _require_live(self, participant_id: str) -> None:
+        """Refuse a dead target before presence I/O or any job: its route is only a tombstone."""
+        participant = self._store.get_participant(participant_id)
+        if participant is not None and participant.status is Status.DEAD:
+            raise NotAddressable(
+                f"participant {participant_id!r} is dead and receives no prompts; when its "
+                f"session is resumable, spawn_session(resume={participant_id!r}) continues it "
+                "in a new child"
+            )
 
     def reserve_public_control(
         self,

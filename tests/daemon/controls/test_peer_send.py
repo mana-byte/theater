@@ -8,7 +8,7 @@ import pytest
 from sqlalchemy import select
 
 from tests.support.native_rpc import active_send, native_pair
-from tests.support.presence import AbsentPresence
+from tests.support.presence import AbsentPresence, UnknownPresence
 from tests.support.presence_rig import Rig, operation_rows
 from tests.support.send_target import send_target
 from theater.constants.daemon import (
@@ -19,7 +19,14 @@ from theater.constants.daemon import (
 from theater.daemon.persistence.repositories.job_repairs import RepairAttempt, RepairState
 from theater.daemon.presence import PresenceState
 from theater.daemon.schema import jobs as jobs_table
-from theater.models import Busy, JobState, NotYourChild, NotYourJob, TranscriptUntrusted
+from theater.models import (
+    Busy,
+    JobState,
+    NotAddressable,
+    NotYourChild,
+    NotYourJob,
+    TranscriptUntrusted,
+)
 from theater.protocol import RemoteError
 
 
@@ -240,6 +247,47 @@ async def test_presence_arriving_during_the_modal_check_leaves_one_queued_job(
         "queued"
     ]
     assert terminal_provider.deliveries == []
+
+
+async def test_a_dead_target_refuses_peer_messages_before_presence_or_any_job(
+    client, daemon, terminal_provider, monkeypatch
+):
+    target = await send_target(client, daemon)
+    presence = UnknownPresence()
+    monkeypatch.setattr(daemon, "presence", presence, raising=False)
+    # Death keeps the terminal binding as a tombstone, so the provider route still resolves.
+    daemon.registry.mark_dead(target["id"])
+
+    with pytest.raises(RemoteError) as refused:
+        await client.call("send", target=target["id"], prompt="hi", caller_id="peer")
+    assert refused.value.code == "not_addressable"
+    with pytest.raises(NotAddressable):
+        await daemon.controls.queue_followup(
+            target["id"], caller_id="peer", prompt="hi", origin="send"
+        )
+
+    assert presence.absence_checks == []
+    assert _job_handles(daemon.store, target["id"]) == []
+    assert operation_rows(daemon.store, target["id"]) == []
+
+
+async def test_a_queued_peer_message_fails_at_dispatch_once_its_target_died(
+    client, daemon, terminal_provider, monkeypatch
+):
+    target = await send_target(client, daemon)
+    presence = UnknownPresence()
+    monkeypatch.setattr(daemon, "presence", presence, raising=False)
+    sent = await client.call("send", target=target["id"], prompt="hi", caller_id="peer")
+    daemon.registry.mark_dead(target["id"])
+    checks = len(presence.absence_checks)
+
+    await daemon.controls.dispatch_queue(target["id"])
+
+    job = daemon.store.get_job(sent["handle"])
+    assert sent["delivery"] == "queued"
+    assert (job.state, job.error_code) == (JobState.CRASHED, "not_addressable")
+    assert daemon.store.queued_control_operations(target["id"]) == []
+    assert len(presence.absence_checks) == checks, "a dead target's presence is never inspected"
 
 
 async def _retry_provider_presence(daemon, presence, monkeypatch, callbacks, refusals, target_id):

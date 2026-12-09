@@ -208,6 +208,7 @@ class DispatchControls(ControlHost):
         )
         try:
             self._gates.authorize(participant_id, caller_id, action)
+            self._require_live(participant_id)
         except Exception as exc:
             return self._fail_queued_item(head, job, exc)
         try:
