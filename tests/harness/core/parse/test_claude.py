@@ -223,6 +223,14 @@ def test_claude_approval_footer_classifies_as_approval_with_high_confidence():
             ScreenConfidence.HIGH,
             id="wrapped-footer-40col",
         ),
+        # Captured from a real Claude 2.1.341 edit dialog: the footer is now lowercase.
+        pytest.param(
+            "Do you want to create EDIT-73b41505.txt?\n❯ 1. Yes\n  3. No\n"
+            "tab to amend · esc to cancel",
+            ScreenKind.APPROVAL,
+            ScreenConfidence.HIGH,
+            id="lowercase-footer-2.1.341",
+        ),
         # Lowercase cancel prose in the scrollback is not the dialog footer.
         pytest.param(
             "The editor hint says esc to cancel.\nReading files...\nesc to interrupt",
