@@ -6,8 +6,9 @@ import contextlib
 import http.client
 import json
 import os
+import urllib.error
 import urllib.request
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from urllib.parse import quote
 
 from theater.version_policy import version_key
@@ -15,15 +16,26 @@ from theater.version_policy import version_key
 _TIMEOUT_SECONDS = 30.0
 _ATTEMPTS = 3
 _GITHUB_API = "https://api.github.com/"
+_TAGS_PER_QUERY = 100
 
 
-def _get(url: str, headers: Mapping[str, str] | None = None) -> str:
+def _headers(url: str, headers: Mapping[str, str] | None) -> dict[str, str]:
     sent = {"User-Agent": "theater-harness-compat", **(headers or {})}
     # The runner's token only buys rate limit, and only for the API host.
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token and url.startswith(_GITHUB_API):
         sent["Authorization"] = f"Bearer {token}"
-    request = urllib.request.Request(url, headers=sent)
+    return sent
+
+
+def _post_json(url: str, payload: Mapping[str, object]) -> str:
+    data = json.dumps(payload).encode("utf-8")
+    headers = _headers(url, {"Content-Type": "application/json"})
+    return _read(urllib.request.Request(url, data=data, headers=headers))
+
+
+def _get(url: str, headers: Mapping[str, str] | None = None) -> str:
+    request = urllib.request.Request(url, headers=_headers(url, headers))
     for _ in range(_ATTEMPTS - 1):
         with contextlib.suppress(http.client.IncompleteRead):  # a dropped transfer is transient
             return _read(request)
@@ -60,22 +72,33 @@ def pypi_versions(package: str) -> list[str]:
     return stable_ascending(document.get("releases", {}))
 
 
-def github_release_versions(repo: str, *, tag_prefix: str = "v") -> list[str]:
-    """Stable releases of ``owner/name`` whose tag starts with ``tag_prefix``, prefix stripped.
+def github_published_releases(repo: str, tags: Sequence[str]) -> set[str]:
+    """The ``tags`` of ``owner/name`` that carry a published, non-prerelease GitHub release.
 
-    Every page is read: a history cut short would silently skip old releases.
+    Each tag is looked up by name: the REST release listing embeds every asset and times out on
+    openai/codex, and the GraphQL listing stops at 1,000 releases.
     """
-    headers = {"Accept": "application/vnd.github+json"}
-    versions: list[str] = []
-    page = 1
-    while True:
-        url = f"{_GITHUB_API}repos/{repo}/releases?per_page=100&page={page}"
-        releases = json.loads(_get(url, headers))
-        for release in releases:
-            tag = release.get("tag_name", "")
-            if release.get("prerelease") or release.get("draft") or not tag.startswith(tag_prefix):
-                continue
-            versions.append(tag.removeprefix(tag_prefix))
-        if len(releases) < 100:
-            return stable_ascending(versions)
-        page += 1
+    owner, name = repo.split("/")
+    published: set[str] = set()
+    for start in range(0, len(tags), _TAGS_PER_QUERY):
+        chunk = tags[start : start + _TAGS_PER_QUERY]
+        batch = {f"t{index}": tag for index, tag in enumerate(chunk)}
+        params = "".join(f", ${alias}: String!" for alias in batch)
+        fields = " ".join(f"{a}: release(tagName: ${a}) {{ isDraft isPrerelease }}" for a in batch)
+        query = (
+            f"query($owner: String!, $name: String!{params}) "
+            f"{{ repository(owner: $owner, name: $name) {{ {fields} }} }}"
+        )
+        variables = {"owner": owner, "name": name, **batch}
+        reply = json.loads(
+            _post_json(f"{_GITHUB_API}graphql", {"query": query, "variables": variables})
+        )
+        if reply.get("errors") or not reply.get("data"):
+            # GraphQL reports refusals such as rate limits inside a 200 reply.
+            raise urllib.error.URLError(f"GitHub GraphQL refused: {reply.get('errors')}")
+        found = reply["data"]["repository"]
+        for alias, tag in batch.items():
+            release = found[alias]  # null when the tag has no release
+            if release and not release["isDraft"] and not release["isPrerelease"]:
+                published.add(tag)
+    return published

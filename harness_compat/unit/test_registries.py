@@ -4,14 +4,11 @@ from __future__ import annotations
 
 import http.client
 import json
+import urllib.error
 
 import pytest
 
 from harness_compat.adapters import _registries
-
-
-def _release(tag: str, **flags: bool) -> dict:
-    return {"tag_name": tag, "prerelease": False, "draft": False, **flags}
 
 
 def test_only_canonical_stable_releases_survive_ascending_and_unique() -> None:
@@ -22,30 +19,37 @@ def test_only_canonical_stable_releases_survive_ascending_and_unique() -> None:
     assert found == ["0.9.9", "1.2.0", "1.10.0"]
 
 
-def test_every_github_release_page_is_read(monkeypatch: pytest.MonkeyPatch) -> None:
-    pages = {
-        1: [_release(f"rust-v0.{n}.0") for n in range(100)],
-        2: [_release(f"rust-v1.{n}.0") for n in range(100)],
-        3: [
-            _release("rust-v2.0.0"),
-            _release("rust-v2.1.0", prerelease=True),
-            _release("rust-v2.2.0", draft=True),
-            _release("other-v3.0.0"),
-        ],
+def test_every_tag_is_looked_up_and_only_a_published_stable_release_counts(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    tags = [f"rust-v0.{n}.0" for n in range(150)]
+    published = {"isDraft": False, "isPrerelease": False}
+    releases = {
+        "rust-v0.1.0": None,  # tagged, never released
+        "rust-v0.2.0": {"isDraft": True, "isPrerelease": False},
+        "rust-v0.120.0": {"isDraft": False, "isPrerelease": True},
     }
-    asked: list[int] = []
+    batches: list[int] = []
 
-    def get(url: str, headers: object = None) -> str:
-        page = int(url.rsplit("page=", 1)[1])
-        asked.append(page)
-        return json.dumps(pages[page])
+    def post(url: str, payload: dict) -> str:
+        assert url == "https://api.github.com/graphql"
+        variables = dict(payload["variables"])
+        assert (variables.pop("owner"), variables.pop("name")) == ("openai", "codex")
+        batches.append(len(variables))
+        found = {alias: releases.get(tag, published) for alias, tag in variables.items()}
+        return json.dumps({"data": {"repository": found}})
 
-    monkeypatch.setattr(_registries, "_get", get)
+    monkeypatch.setattr(_registries, "_post_json", post)
 
-    found = _registries.github_release_versions("openai/codex", tag_prefix="rust-v")
+    found = _registries.github_published_releases("openai/codex", tags)
 
-    assert asked == [1, 2, 3]
-    assert len(found) == 201 and found[0] == "0.0.0" and found[-1] == "2.0.0"
+    assert batches == [100, 50]
+    assert found == set(tags) - set(releases)
+
+    refused = {"data": None, "errors": [{"type": "RATE_LIMITED"}]}
+    monkeypatch.setattr(_registries, "_post_json", lambda url, payload: json.dumps(refused))
+    with pytest.raises(urllib.error.URLError, match="RATE_LIMITED"):
+        _registries.github_published_releases("openai/codex", tags)
 
 
 def test_pypi_keeps_yanked_and_unavailable_stable_releases(
@@ -102,9 +106,12 @@ def test_the_token_is_sent_to_the_github_api_and_nowhere_else(
 
     _registries._get("https://api.github.com/repos/o/r/releases")
     _registries._get("https://registry.npmjs.org/pkg")
+    # GraphQL refuses anonymous callers: without the token codex discovery degrades to bare tags.
+    _registries._post_json("https://api.github.com/graphql", {})
 
     assert sent[0][1]["Authorization"] == "Bearer secret"
     assert "Authorization" not in sent[1][1]
+    assert sent[2][1]["Authorization"] == "Bearer secret"
 
 
 class _Dropping:

@@ -243,10 +243,28 @@ def test_codex_discovery_falls_back_to_public_tags_when_the_api_is_limited(
         f"abc\trefs/tags/{tag}"
         for tag in ("rust-v0.164.0", "rust-v0.163.0", "rust-v0.165.0-alpha.1", "v1.0.0", "other")
     )
-    monkeypatch.setattr(_registries, "github_release_versions", limited)
+    monkeypatch.setattr(_registries, "github_published_releases", limited)
     monkeypatch.setattr(codex_adapter, "run_group", lambda *a, **k: _done(0, stdout=listing))
 
     assert load_adapter("codex").discover() == ["0.163.0", "0.164.0"]
+
+
+def test_codex_discovery_drops_tags_whose_release_is_not_published(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # 0.177.2 was tagged but never released; 0.177.4 was tagged an hour before its release.
+    listing = "\n".join(f"abc\trefs/tags/rust-v0.177.{patch}" for patch in (1, 2, 3, 4))
+    asked: list[list[str]] = []
+
+    def published(repo: str, tags: list[str]) -> set[str]:
+        asked.append(list(tags))
+        return {"rust-v0.177.1", "rust-v0.177.3"}
+
+    monkeypatch.setattr(_registries, "github_published_releases", published)
+    monkeypatch.setattr(codex_adapter, "run_group", lambda *a, **k: _done(0, stdout=listing))
+
+    assert load_adapter("codex").discover() == ["0.177.1", "0.177.3"]
+    assert asked == [[f"rust-v0.177.{patch}" for patch in (1, 2, 3, 4)]]
 
 
 def test_codex_tags_without_a_stable_release_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
