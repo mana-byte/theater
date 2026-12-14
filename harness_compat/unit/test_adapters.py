@@ -233,27 +233,12 @@ def test_vibe_without_uv_or_with_a_failed_install_is_an_install_failure(
         load_adapter("vibe").install(sb, "3.0.2")
 
 
-def test_codex_discovery_falls_back_to_public_tags_when_the_api_is_limited(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def limited(*args: object, **kwargs: object) -> list[str]:
-        raise urllib.error.URLError("rate limited")
-
-    listing = "\n".join(
-        f"abc\trefs/tags/{tag}"
-        for tag in ("rust-v0.164.0", "rust-v0.163.0", "rust-v0.165.0-alpha.1", "v1.0.0", "other")
-    )
-    monkeypatch.setattr(_registries, "github_published_releases", limited)
-    monkeypatch.setattr(codex_adapter, "run_group", lambda *a, **k: _done(0, stdout=listing))
-
-    assert load_adapter("codex").discover() == ["0.163.0", "0.164.0"]
-
-
 def test_codex_discovery_drops_tags_whose_release_is_not_published(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     # 0.177.2 was tagged but never released; 0.177.4 was tagged an hour before its release.
-    listing = "\n".join(f"abc\trefs/tags/rust-v0.177.{patch}" for patch in (1, 2, 3, 4))
+    stable = [f"rust-v0.177.{patch}" for patch in (4, 3, 2, 1)]
+    listing = "\n".join(f"abc\trefs/tags/{tag}" for tag in (*stable, "rust-v0.178.0-alpha.1", "v1"))
     asked: list[list[str]] = []
 
     def published(repo: str, tags: list[str]) -> set[str]:
@@ -264,7 +249,21 @@ def test_codex_discovery_drops_tags_whose_release_is_not_published(
     monkeypatch.setattr(codex_adapter, "run_group", lambda *a, **k: _done(0, stdout=listing))
 
     assert load_adapter("codex").discover() == ["0.177.1", "0.177.3"]
-    assert asked == [[f"rust-v0.177.{patch}" for patch in (1, 2, 3, 4)]]
+    assert asked == [sorted(stable)]
+
+
+def test_codex_discovery_fails_closed_when_the_release_lookup_is_refused(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    def refused(*args: object, **kwargs: object) -> set[str]:
+        raise urllib.error.URLError("rate limited")
+
+    listing = "abc\trefs/tags/rust-v0.177.2\nabc\trefs/tags/rust-v0.177.3\n"
+    monkeypatch.setattr(_registries, "github_published_releases", refused)
+    monkeypatch.setattr(codex_adapter, "run_group", lambda *a, **k: _done(0, stdout=listing))
+
+    with pytest.raises(urllib.error.URLError, match="rate limited"):
+        load_adapter("codex").discover()
 
 
 def test_codex_tags_without_a_stable_release_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:

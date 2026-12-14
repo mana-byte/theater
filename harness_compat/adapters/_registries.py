@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import contextlib
 import http.client
 import json
 import os
@@ -21,7 +20,7 @@ _TAGS_PER_QUERY = 100
 
 def _headers(url: str, headers: Mapping[str, str] | None) -> dict[str, str]:
     sent = {"User-Agent": "theater-harness-compat", **(headers or {})}
-    # The runner's token only buys rate limit, and only for the API host.
+    # The runner's token buys rate limit and GraphQL access, and goes only to the API host.
     token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
     if token and url.startswith(_GITHUB_API):
         sent["Authorization"] = f"Bearer {token}"
@@ -31,14 +30,26 @@ def _headers(url: str, headers: Mapping[str, str] | None) -> dict[str, str]:
 def _post_json(url: str, payload: Mapping[str, object]) -> str:
     data = json.dumps(payload).encode("utf-8")
     headers = _headers(url, {"Content-Type": "application/json"})
-    return _read(urllib.request.Request(url, data=data, headers=headers))
+    return _send(urllib.request.Request(url, data=data, headers=headers))
 
 
 def _get(url: str, headers: Mapping[str, str] | None = None) -> str:
-    request = urllib.request.Request(url, headers=_headers(url, headers))
+    return _send(urllib.request.Request(url, headers=_headers(url, headers)))
+
+
+def _send(request: urllib.request.Request) -> str:
+    """Retry a dropped or stalled transfer and a server error a bounded number of times."""
     for _ in range(_ATTEMPTS - 1):
-        with contextlib.suppress(http.client.IncompleteRead):  # a dropped transfer is transient
+        try:
             return _read(request)
+        except (http.client.IncompleteRead, TimeoutError):
+            continue
+        except urllib.error.HTTPError as error:
+            if error.code < 500:
+                raise
+        except urllib.error.URLError as error:
+            if not isinstance(error.reason, TimeoutError):  # urlopen wraps connect timeouts
+                raise
     return _read(request)
 
 

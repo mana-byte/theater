@@ -5,6 +5,7 @@ from __future__ import annotations
 import http.client
 import json
 import urllib.error
+from email.message import Message
 
 import pytest
 
@@ -30,12 +31,18 @@ def test_every_tag_is_looked_up_and_only_a_published_stable_release_counts(
         "rust-v0.120.0": {"isDraft": False, "isPrerelease": True},
     }
     batches: list[int] = []
+    refusal: dict | None = None
 
     def post(url: str, payload: dict) -> str:
         assert url == "https://api.github.com/graphql"
         variables = dict(payload["variables"])
         assert (variables.pop("owner"), variables.pop("name")) == ("openai", "codex")
+        for alias in variables:  # each alias reads its own tag
+            assert f"${alias}: String!" in payload["query"]
+            assert f"{alias}: release(tagName: ${alias})" in payload["query"]
         batches.append(len(variables))
+        if refusal and len(batches) > 1:
+            return json.dumps(refusal)
         found = {alias: releases.get(tag, published) for alias, tag in variables.items()}
         return json.dumps({"data": {"repository": found}})
 
@@ -46,10 +53,12 @@ def test_every_tag_is_looked_up_and_only_a_published_stable_release_counts(
     assert batches == [100, 50]
     assert found == set(tags) - set(releases)
 
-    refused = {"data": None, "errors": [{"type": "RATE_LIMITED"}]}
-    monkeypatch.setattr(_registries, "_post_json", lambda url, payload: json.dumps(refused))
+    # A refusal after a successful batch still returns nothing partial.
+    batches.clear()
+    refusal = {"data": None, "errors": [{"type": "RATE_LIMITED"}]}
     with pytest.raises(urllib.error.URLError, match="RATE_LIMITED"):
         _registries.github_published_releases("openai/codex", tags)
+    assert batches == [100, 50]
 
 
 def test_pypi_keeps_yanked_and_unavailable_stable_releases(
@@ -106,7 +115,7 @@ def test_the_token_is_sent_to_the_github_api_and_nowhere_else(
 
     _registries._get("https://api.github.com/repos/o/r/releases")
     _registries._get("https://registry.npmjs.org/pkg")
-    # GraphQL refuses anonymous callers: without the token codex discovery degrades to bare tags.
+    # GraphQL refuses anonymous callers: without the token codex discovery fails.
     _registries._post_json("https://api.github.com/graphql", {})
 
     assert sent[0][1]["Authorization"] == "Bearer secret"
@@ -144,3 +153,36 @@ def test_a_dropped_transfer_is_retried_but_a_persistent_one_still_fails(
     response.drops = _registries._ATTEMPTS
     with pytest.raises(http.client.IncompleteRead):
         _registries._get("https://api.github.com/repos/o/r/releases")
+
+
+def test_timeouts_and_server_errors_are_retried_but_client_errors_are_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    url = "https://api.github.com/graphql"
+    outcomes: list[Exception | None] = []
+
+    def urlopen(request: object, timeout: float) -> _Dropping:
+        if outcome := outcomes.pop(0):
+            raise outcome
+        return _Dropping(drops=0)
+
+    def status(code: int) -> urllib.error.HTTPError:
+        return urllib.error.HTTPError(url, code, "refused", Message(), None)
+
+    monkeypatch.setattr(_registries.urllib.request, "urlopen", urlopen)
+
+    # urlopen wraps a connect timeout in URLError but raises a read timeout bare.
+    outcomes[:] = [status(504), urllib.error.URLError(TimeoutError("connect")), None]
+    assert _registries._post_json(url, {}) == "[]"
+    outcomes[:] = [TimeoutError("read"), None]
+    assert _registries._get(url) == "[]"
+
+    outcomes[:] = [status(502)] * _registries._ATTEMPTS + [None]
+    with pytest.raises(urllib.error.HTTPError, match="502"):
+        _registries._post_json(url, {})
+    assert outcomes == [None]
+
+    outcomes[:] = [status(401), None]
+    with pytest.raises(urllib.error.HTTPError, match="401"):
+        _registries._post_json(url, {})
+    assert outcomes == [None]

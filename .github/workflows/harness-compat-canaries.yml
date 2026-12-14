@@ -77,4 +77,6 @@ jobs:
       - name: Break each plugin on purpose and require the suite to notice
         env:
           HARNESS: ${{ matrix.harness }}
+          # Codex discovery looks releases up through GitHub GraphQL, which refuses anonymous calls.
+          GH_TOKEN: ${{ github.token }}
         run: timeout --signal=INT --kill-after=5m 50m .venv/bin/python -m harness_compat canaries "$HARNESS"

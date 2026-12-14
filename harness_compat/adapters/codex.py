@@ -6,7 +6,6 @@ import json
 import os
 import tarfile
 import tempfile
-import urllib.error
 import zipfile
 from pathlib import Path
 
@@ -93,7 +92,7 @@ _TAG_PREFIX = "rust-v"
 
 
 def _public_git_tags() -> list[str]:
-    """Stable versions from the public tags; alone only when the GitHub API refuses the lookup."""
+    """Stable versions from the public tags, including tags whose release is not published."""
     with tempfile.TemporaryDirectory(prefix="codex-release-tags-") as home:
         env = {
             "HOME": home,
@@ -133,12 +132,9 @@ class CodexAdapter:
     compat = COMPAT
 
     def discover(self) -> list[str]:
-        # A tag can precede its release by hours, or never get one; install needs the release.
+        # A tag can precede its release by hours or never get one: bare tags are never offered.
         tags = {f"{_TAG_PREFIX}{version}": version for version in _public_git_tags()}
-        try:
-            published = _registries.github_published_releases(_codex_release.REPO, list(tags))
-        except urllib.error.URLError:
-            return list(tags.values())
+        published = _registries.github_published_releases(_codex_release.REPO, list(tags))
         return [version for tag, version in tags.items() if tag in published]
 
     def install(self, sb: Sandbox, version: str) -> Path:
