@@ -6,7 +6,6 @@ import json
 import os
 import tarfile
 import tempfile
-import urllib.error
 import zipfile
 from pathlib import Path
 
@@ -93,7 +92,7 @@ _TAG_PREFIX = "rust-v"
 
 
 def _public_git_tags() -> list[str]:
-    """Stable releases from the public tags: the fallback when the GitHub API is rate limited."""
+    """Stable versions from the public tags, including tags whose release is not published."""
     with tempfile.TemporaryDirectory(prefix="codex-release-tags-") as home:
         env = {
             "HOME": home,
@@ -133,10 +132,10 @@ class CodexAdapter:
     compat = COMPAT
 
     def discover(self) -> list[str]:
-        try:
-            return _registries.github_release_versions(_codex_release.REPO, tag_prefix=_TAG_PREFIX)
-        except urllib.error.URLError:
-            return _public_git_tags()
+        # A tag can precede its release by hours or never get one: bare tags are never offered.
+        tags = {f"{_TAG_PREFIX}{version}": version for version in _public_git_tags()}
+        published = _registries.github_published_releases(_codex_release.REPO, list(tags))
+        return [version for tag, version in tags.items() if tag in published]
 
     def install(self, sb: Sandbox, version: str) -> Path:
         # The runner's token lets the digest check query the API; the CLI under test never sees it.
