@@ -95,22 +95,29 @@ def plan_publication(
 ) -> PublicationPlan:
     """Plan the ceiling and links without inventing outcomes for historical failures."""
     observed = {result.version for result in results}
-    prior = {
+    discovered_set = set(discovered)
+    all_prior = {
         version
         for version in unqualified_versions
         if version not in observed and version_key(version) > version_key(current.maximum)
     }
+    prior = {version for version in all_prior if not discovered_set or version in discovered_set}
     failed = prior | {result.version for result in results if result.verdict != "green"}
     # Only an unmerged ceiling may be withdrawn; committed admission never shrinks here.
     maximum = current.maximum if pending.maximum in failed else pending.maximum
+    pending_excluded = {
+        version
+        for version in pending.excluded
+        if version in current.excluded or not discovered_set or version in discovered_set
+    }
     fenced = VersionPolicy(
         pending.minimum,
         maximum,
-        tuple(sorted(set(pending.excluded) | prior, key=version_key)),
+        tuple(sorted(pending_excluded | prior, key=version_key)),
     )
     proposal = derive(fenced, results, discovered=discovered, max_range=max_range)
     check_change(format_policy(current), format_policy(proposal))
-    related = set(current.excluded) | set(pending.excluded) | prior | observed
+    related = set(current.excluded) | set(pending.excluded) | all_prior | observed
     return PublicationPlan(
         proposal,
         tuple(sorted(related, key=version_key)),
