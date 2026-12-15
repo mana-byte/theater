@@ -22,6 +22,7 @@ from harness_compat.policy import (
     format_policy,
     load_policy,
     merge_pending,
+    plan_publication,
     raise_floor,
     write_policy,
 )
@@ -364,3 +365,44 @@ def test_shared_code_and_suite_changes_retest_every_harness(repo: Path, git: Git
     git(repo, "add", "-A")
     git(repo, "commit", "-qm", "shared change")
     assert affected_harnesses(repo, "main") == list(ADAPTER_NAMES)
+
+
+def test_plan_publication_ignores_undiscovered_prior_and_pending_exclusions(result: Make) -> None:
+    current = _policy("0.167.2", "0.175.0")
+    pending = _policy("0.167.2", "0.177.4", "0.177.2")
+    discovered = ("0.167.2", "0.175.0", "0.177.3", "0.177.4")
+    results = (result("0.177.4"),)
+
+    plan = plan_publication(
+        current,
+        pending,
+        results,
+        unqualified_versions={"0.177.2", "0.177.3"},
+        discovered=discovered,
+        max_range=10,
+    )
+    assert plan.proposal.excluded == ("0.177.3",)
+    assert "0.177.2" in plan.related_versions
+
+    # Committed exclusions on main stay even when absent from discovery.
+    committed = _policy("0.167.2", "0.175.0", "0.170.0")
+    kept = plan_publication(
+        committed,
+        _policy("0.167.2", "0.177.4", "0.170.0", "0.177.2"),
+        results,
+        unqualified_versions={"0.177.2"},
+        discovered=discovered,
+        max_range=10,
+    )
+    assert kept.proposal.excluded == ("0.170.0",)
+
+    # Without a discovery list, prior and pending exclusions are preserved as before.
+    fallback = plan_publication(
+        current,
+        pending,
+        results,
+        unqualified_versions={"0.177.2", "0.177.3"},
+        discovered=(),
+        max_range=10,
+    )
+    assert fallback.proposal.excluded == ("0.177.2", "0.177.3")
