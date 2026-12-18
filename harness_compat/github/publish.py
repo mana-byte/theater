@@ -411,7 +411,8 @@ def _policy_branch(harness: str, gh: Gh) -> _PolicyBranch:
         raise PolicyChangeError("the shared policy PR has an ambiguous or missing branch")
     pending = current
     merge_base = main
-    if head is not None:
+    # A retained branch without an open PR is history, not a pending policy delta.
+    if head is not None and prs:
         compared = api(gh, f"compare/{main}...{head}")
         merge_base = compared["merge_base_commit"]["sha"]
         files = compared["files"]
@@ -436,6 +437,24 @@ def _policy_branch(harness: str, gh: Gh) -> _PolicyBranch:
     return _PolicyBranch(
         branch, main, head, merge_base, current, pending, prs[0]["number"] if prs else None
     )
+
+
+def _check_retained_exclusions(
+    harness: str, branch: _PolicyBranch, known: Mapping[str, int], gh: Gh
+) -> None:
+    """Fail closed when a retained exclusion has no issue fence."""
+    if branch.head is None or branch.pr is not None:
+        return
+    retained = _policy_at(gh, harness, branch.head)
+    missing = [
+        version
+        for version in retained.excluded
+        if version_key(version) > version_key(branch.current.maximum) and version not in known
+    ]
+    if missing:
+        raise PolicyChangeError(
+            f"retained policy branch has exclusions without version issues: {missing}"
+        )
 
 
 def _publish_policy(
@@ -511,6 +530,7 @@ def publish(
     publication: tuple[_PolicyBranch, PublicationPlan] | None = None
     try:
         branch = _policy_branch(run.harness, gh)
+        _check_retained_exclusions(run.harness, branch, known, gh)
         plan = plan_publication(
             branch.current,
             branch.pending,
