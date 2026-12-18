@@ -12,7 +12,7 @@ from harness_compat.contract import Check, Result
 from harness_compat.diagnostics import exception_detail
 from harness_compat.git import git
 from harness_compat.github.publish import file_issues, issue_body, issue_title, publish
-from harness_compat.policy import PolicyChangeError, load_policy, write_policy
+from harness_compat.policy import PolicyChangeError, format_policy, load_policy, write_policy
 from harness_compat.qualification.run import Run
 from harness_compat.support.compat_github import POLICY_PATH, CompatGithub, assert_gh_flags
 from theater.harness.contracts.version_policy import VersionPolicy
@@ -37,6 +37,19 @@ def _context(repo: Path) -> dict[str, str]:
 
 def _github(repo: Path) -> CompatGithub:
     return CompatGithub(_context(repo)["GITHUB_SHA"], POLICY)
+
+
+def _move_main_floor(gh: CompatGithub, policy: VersionPolicy) -> None:
+    previous = gh.refs["main"]
+    gh.trees["tree-new-main"] = {
+        **gh.trees[gh.commits[previous]["tree"]["sha"]],
+        POLICY_PATH: format_policy(policy),
+    }
+    gh.commits["new-main"] = {
+        "tree": {"sha": "tree-new-main"},
+        "parents": [previous],
+    }
+    gh.refs["main"] = "new-main"
 
 
 def _publish(repo: Path, gh: CompatGithub, *results: Result):
@@ -294,6 +307,70 @@ def test_main_advance_rebases_a_green_proposal_and_preserves_the_pending_policy(
     assert published.proposal == VersionPolicy("1.0.0", "1.5.0", ("1.3.0",))
     assert published.pr == 17 and not published.created
     _one_line(gh)
+
+
+def test_closed_branch_is_rebased_after_main_floor_moves(repo: Path, result: Make) -> None:
+    gh = _github(repo)
+    gh.seed_pending(VersionPolicy("1.0.0", "1.4.0", ("1.3.0",)), pr=False)
+    _move_main_floor(gh, VersionPolicy("1.1.0", "1.2.0"))
+
+    published = _publish(repo, gh, result("1.5.0"))
+
+    assert published.proposal == VersionPolicy("1.1.0", "1.5.0", ("1.3.0",))
+    assert published.pr == 17
+    assert gh.commits[gh.refs["chore/compat-claude"]]["parents"] == ["new-main", "pending"]
+    number = gh.issues[issue_title("claude", "1.3.0")]
+    assert "Ceiling PR: #17" in gh.issue_bodies[number]
+    _one_line(gh)
+
+
+def test_open_branch_still_refuses_a_main_floor_move(repo: Path, result: Make) -> None:
+    gh = _github(repo)
+    gh.seed_pending(VersionPolicy("1.0.0", "1.4.0", ("1.3.0",)))
+    _move_main_floor(gh, VersionPolicy("1.1.0", "1.2.0"))
+
+    with pytest.raises(ExceptionGroup) as caught:
+        _publish(repo, gh, result("1.5.0"))
+
+    assert "pinned minimum moved on main" in exception_detail(caught.value)
+    assert gh.pr == 17 and gh.refs["chore/compat-claude"] == "pending"
+
+
+def test_closed_branch_failure_only_sweep_does_not_write_policy(repo: Path, result: Make) -> None:
+    gh = _github(repo)
+    gh.seed_pending(VersionPolicy("1.0.0", "1.4.0", ("1.3.0",)), pr=False)
+    _move_main_floor(gh, VersionPolicy("1.1.0", "1.2.0"))
+
+    published = _publish(repo, gh, result("1.5.0", "red"))
+
+    assert published.pr is None and gh.pr is None
+    assert gh.refs["chore/compat-claude"] == "pending"
+    assert issue_title("claude", "1.5.0") in gh.issues
+    assert not any("--input" in call and "/git/" in call[1] for call in gh.calls)
+
+
+def test_retained_branch_ceiling_is_not_revived(repo: Path, result: Make) -> None:
+    gh = _github(repo)
+    gh.seed_pending(VersionPolicy("1.0.0", "1.9.0"), pr=False)
+
+    published = _publish(repo, gh, result("1.5.0"))
+
+    assert published.proposal == VersionPolicy("1.0.0", "1.5.0")
+    assert gh.pr_title == "chore(compat): claude 1.2.0 → 1.5.0"
+    _one_line(gh)
+
+
+def test_retained_branch_exclusion_without_issue_fails_closed(repo: Path, result: Make) -> None:
+    gh = _github(repo)
+    gh.seed_pending(VersionPolicy("1.0.0", "1.4.0", ("1.3.0",)), pr=False)
+    gh.issues.clear()
+
+    with pytest.raises(ExceptionGroup) as caught:
+        _publish(repo, gh, result("1.5.0"))
+
+    assert "without version issues" in exception_detail(caught.value)
+    assert gh.pr is None and gh.refs["chore/compat-claude"] == "pending"
+    assert not gh.requests
 
 
 def test_clean_run_needs_no_failure_issue_calls(repo: Path, result: Make) -> None:
