@@ -555,7 +555,8 @@ def _stage_otel(
             tracer_provider.get_tracer("theater.agent", version),
         )
 
-        from opentelemetry.sdk._logs import LoggingHandler
+        # LoggingHandler moved out of opentelemetry-sdk in 1.46.0; this is its upstream home.
+        from opentelemetry.instrumentation.logging.handler import LoggingHandler
 
         otel_handler = LoggingHandler(logger_provider=logger_provider)
 
