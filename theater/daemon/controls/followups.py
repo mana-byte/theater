@@ -132,6 +132,7 @@ class FollowupControls(ControlHost):
             )
             if (existing := self._settled_followup(request)) is not None:
                 return existing
+            self._require_live(participant_id)
             # A peer message touches no pane until dispatch, which re-gates fresh presence.
             if not peer:
                 await self._gates.require_absent(participant_id)

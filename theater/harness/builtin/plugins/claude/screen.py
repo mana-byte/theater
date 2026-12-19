@@ -70,7 +70,7 @@ class ClaudeScreen:
         tail = screen_tail(capture, _SCREEN_TAIL_LINES)
         # A current dialog owns the bottom line(s): the footer can wrap in a narrow pane
         # ("Esc\nto cancel" at 40 columns), so match the last two lines whitespace-
-        # normalized, case-sensitively ("Esc to cancel" renders capitalized in 2.1.327).
+        # normalized, ignoring case ("Esc to cancel" in 2.1.327, "esc to cancel" in 2.1.341).
         # The bottom line must not be the mode/working footer — otherwise composer
         # drafts and scrollback prose read as a live modal. Marker elsewhere in the
         # capture stays a LOW-confidence hint for the legacy display path.
@@ -85,7 +85,7 @@ class ClaudeScreen:
         # cancel line.
         if current_dialog:
             for marker, kind in markers:
-                if marker in footer2:
+                if marker.lower() in footer2.lower():
                     return ScreenReading(kind=kind, confidence=ScreenConfidence.HIGH)
         for marker, kind in markers:
             if marker in " ".join(capture.split()):

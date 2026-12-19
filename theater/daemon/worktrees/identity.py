@@ -33,7 +33,6 @@ class WorktreeInspection:
     canonical_repository_root: str
     branch: str
     head_commit: str
-    dirty: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,18 +145,22 @@ def inspect_registered_worktree(
     metadata = _listed_worktree_metadata(expected_root, expected_path)
     if metadata is None or metadata.branch != facts.branch:
         raise GitFactsError("Git worktree metadata does not match the stored path and branch")
-    status = _query(
-        ["git", "status", "--porcelain=v1", "--untracked-files=all"],
-        cwd=expected_path,
-        allow_empty=True,
-    )
     return WorktreeInspection(
         path=expected_path,
         canonical_repository_root=expected_root,
         branch=record.branch,
         head_commit=facts.head_commit,
-        dirty=bool(status),
     )
+
+
+def is_worktree_dirty(path: str) -> bool:
+    """Scan every file, which takes seconds on a large checkout; identity checks never need it."""
+    status = _query(
+        ["git", "status", "--porcelain=v1", "--untracked-files=all"],
+        cwd=path,
+        allow_empty=True,
+    )
+    return bool(status)
 
 
 def inspect_creation_intent(record: WorkspaceRecord) -> CreationIntentInspection:
@@ -362,6 +365,7 @@ __all__ = [
     "inspect_existing_path",
     "inspect_partial_creation",
     "inspect_registered_worktree",
+    "is_worktree_dirty",
     "resolve_creation_facts",
     "validate_canonical_repository",
 ]

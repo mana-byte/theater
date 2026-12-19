@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import logging
+import os
 import subprocess
 from pathlib import Path
 
@@ -9,6 +11,7 @@ import pytest
 
 from tests.support.git_repos import committed_repo
 from theater.daemon import worktree as wt
+from theater.daemon.worktrees import unique
 from theater.models import BadRequest
 
 
@@ -87,6 +90,35 @@ def test_create_worktree_with_base_branch(repo):
     wt_path = wt.create_worktree(repo_root=repo, child_id="child3", base_branch="feature")
     # The worktree has the feature file
     assert (Path(wt_path) / "feature.txt").exists()
+
+
+def test_create_worktree_checks_out_in_parallel_unless_git_config_sets_workers(
+    repo, monkeypatch, caplog
+):
+    """Sequential checkout dominated `worktree add` on large repos; an explicit count still wins."""
+    # Only the repository's own config may set checkout.workers here.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    adds: list[list[str]] = []
+    real_git = unique._git
+
+    def recording(argv, **kwargs):
+        if "add" in argv:
+            adds.append(argv)
+        return real_git(argv, **kwargs)
+
+    monkeypatch.setattr(unique, "_git", recording)
+    caplog.set_level(logging.DEBUG, logger="theater.timing")
+    wt.create_worktree(repo_root=repo, child_id="parallel")
+    subprocess.run(["git", "config", "checkout.workers", "1"], cwd=repo, check=True)
+    wt.create_worktree(repo_root=repo, child_id="configured")
+
+    assert [argv[:5] for argv in adds] == [
+        ["git", "-c", "checkout.workers=0", "worktree", "add"],
+        ["git", "worktree", "add", "-b", "theater/configured"],
+    ]
+    spans = [record.getMessage() for record in caplog.records]
+    assert sum(span.startswith("git.worktree-add ") for span in spans) == 2
 
 
 def test_linked_checkout_head_can_be_passed_as_exact_creation_base(repo):

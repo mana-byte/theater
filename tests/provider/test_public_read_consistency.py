@@ -196,6 +196,33 @@ async def test_presence_transition_publishes_one_controls_change_and_stable_poll
     assert unchanged == []
 
 
+async def test_a_presence_wave_journals_only_a_view_it_changed(
+    daemon, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    participant_id = provider_target(daemon)
+    online(monkeypatch, daemon)
+    await daemon.presence.refresh()
+
+    def journaled_presence(cursor: int) -> list[object]:
+        return [
+            event.payload["presence"]
+            for group in daemon.store.journal.groups_after(cursor, limit=20)
+            for event in group.events
+            if event.entity_id == participant_id
+        ]
+
+    cursor = daemon.store.journal.current_sequence()
+    daemon.presence.invalidate_provider("provider-a", 1)
+    await daemon.presence.refresh()
+    assert journaled_presence(cursor) == []  # the wave settled back before anyone saw it
+
+    cursor = daemon.store.journal.current_sequence()
+    daemon.presence.invalidate_provider("provider-a", 1)
+    daemon.store.publish_participant_controls_changed(participant_id)  # another writer, mid-wave
+    await daemon.presence.refresh()
+    assert journaled_presence(cursor) == ["unknown", "absent"]  # the settle repairs that view
+
+
 async def test_public_native_settings_reservation_precedes_detached_dispatch(
     daemon, monkeypatch: pytest.MonkeyPatch
 ) -> None:

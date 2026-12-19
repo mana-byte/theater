@@ -383,6 +383,83 @@ async def test_a_cost_state_followed_by_records_is_consumed(root, workdir, monke
     assert s.offset == path.stat().st_size
 
 
+def _touch(path: Path) -> None:
+    """Move only the mtime, an hour on, as Claude does to an idle transcript."""
+    st = path.stat()
+    os.utime(path, ns=(st.st_atime_ns, st.st_mtime_ns + 3_600_000_000_000))
+
+
+async def _attached_from_the_top(root, workdir):
+    """A source attached to an empty transcript, so it reads every byte itself."""
+    path = root / "-work" / "top.jsonl"
+    path.write_text("", encoding="utf-8")
+    s = source(root, workdir, known_location=str(path))
+    await attach(s)
+    return s, path
+
+
+async def test_a_touch_of_bytes_the_source_read_replays_nothing(root, workdir, monkeypatch):
+    monkeypatch.setattr(filesystem, "kqueue_available", lambda: False)
+    s, path = await _attached_from_the_top(root, workdir)
+    _append(path, [record("a"), record("b")])
+    assert await _drain_texts(s) == ["a", "b"]
+    cursor = (s.offset, s.index)
+
+    _touch(path)
+    assert await _drain_texts(s) == []
+    assert (s.offset, s.index) == cursor
+
+    def rehash(*_):
+        raise AssertionError("a verified touch must not be hashed again on every poll")
+
+    monkeypatch.setattr(transcript_source, "_prefix_digest", rehash)
+    assert await _drain_texts(s) == []
+
+
+async def test_a_same_length_rewrite_of_read_bytes_rereads_from_the_top(root, workdir, monkeypatch):
+    monkeypatch.setattr(filesystem, "kqueue_available", lambda: False)
+    s, path = await _attached_from_the_top(root, workdir)
+    _append(path, [record("a"), record("b")])
+    assert await _drain_texts(s) == ["a", "b"]
+
+    path.write_bytes(path.read_bytes().replace(b'"text": "a"', b'"text": "z"'))
+    _touch(path)
+    assert await _drain_texts(s) == ["z", "b"]
+    assert (s.offset, s.index) == (path.stat().st_size, 2)
+
+
+async def test_a_touch_after_a_mid_file_attach_still_rereads_from_the_top(
+    root, workdir, monkeypatch
+):
+    """Attach skipped the head of the file unread, so nothing proves the touch harmless."""
+    monkeypatch.setattr(filesystem, "kqueue_available", lambda: False)
+    path = transcript(root, "aaa", workdir, record("old"))
+    s = source(root, workdir)
+    await attach(s)
+    _append(path, [record("new")])
+    assert await _drain_texts(s) == ["new"]
+
+    _touch(path)
+    assert await _drain_texts(s) == ["old", "new"]
+
+
+async def test_a_held_tail_is_hashed_only_once_consumed(root, workdir, monkeypatch):
+    """Re-reads of a held cost-state tail stay out of the digest, so a later touch verifies."""
+    monkeypatch.setattr(filesystem, "kqueue_available", lambda: False)
+    s, path = await _attached_from_the_top(root, workdir)
+    _append(path, [record("a"), _cost_state(10_000)])
+    assert await _drain_texts(s) == ["a"]
+    _replace_last_line(path, _cost_state(20_000))  # re-read while held
+    assert await _drain_texts(s) == []
+    _append(path, [record("b")])
+    assert await _drain_texts(s) == ["b"]
+    cursor = (s.offset, s.index)
+
+    _touch(path)
+    assert await _drain_texts(s) == []
+    assert (s.offset, s.index) == cursor
+
+
 def _held_marker_lines() -> list[str]:
     """An out-of-order turn: a1's parentUuid ("late") is an attachment flushed after the marker."""
 

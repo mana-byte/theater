@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
 from functools import partial
 from pathlib import Path
@@ -11,6 +12,7 @@ import pytest
 from tests.support.git_repos import committed_repo
 from tests.support.tables import run_rows
 from theater.daemon import worktree as wt
+from theater.daemon.worktrees import named
 from theater.models import BadRequest
 
 
@@ -90,6 +92,24 @@ def test_create_named_worktree_with_base_branch(repo):
     wt_path, branch = wt.create_named_worktree(repo_root=repo, name="child3", base_branch="feature")
     assert (Path(wt_path) / "feature.txt").exists()
     assert branch == "theater/named/child3"
+
+
+def test_create_named_worktree_checks_out_in_parallel(repo, monkeypatch):
+    """Named worktrees get the same parallel checkout as unique ones."""
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_SYSTEM", os.devnull)
+    adds: list[list[str]] = []
+    real_git = named._git
+
+    def recording(argv, **kwargs):
+        if "add" in argv:
+            adds.append(argv)
+        return real_git(argv, **kwargs)
+
+    monkeypatch.setattr(named, "_git", recording)
+    wt.create_named_worktree(repo_root=repo, name="parallel")
+
+    assert [argv[:5] for argv in adds] == [["git", "-c", "checkout.workers=0", "worktree", "add"]]
 
 
 def test_create_named_worktree_duplicate_rejected(repo):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import hashlib
 import logging
 import os
 import time
@@ -75,6 +76,16 @@ class _ProbeBackoff:
         self._next = time.monotonic() + self._interval
 
 
+def _prefix_digest(path: Path, size: int) -> bytes:
+    """SHA-256 of the first ``size`` bytes of ``path``, read in bounded chunks."""
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        while size > 0 and (chunk := fh.read(min(size, _DRAIN_READ_CHUNK_BYTES))):
+            digest.update(chunk)
+            size -= len(chunk)
+    return digest.digest()
+
+
 class TranscriptSource(Source):
     """Tail an append-only transcript file. What ``TranscriptObserver`` returns.
 
@@ -139,6 +150,8 @@ class TranscriptSource(Source):
         self._caught_up = False
         #: File end behind a held-back mutable tail; unchanged size and mtime mean nothing new.
         self._held_tail_end: int | None = None
+        #: SHA-256 of bytes [0, offset) this source consumed itself; None after a mid-file attach.
+        self._consumed_digest: hashlib._Hash | None = None
 
     def bind_wakeup(self, wakeup: Callable[[], None] | None) -> None:
         """Let filesystem notifications rouse the watch loop; polling stays the fallback."""
@@ -263,6 +276,8 @@ class TranscriptSource(Source):
         provenance = normalize_provenance(self.correlation_for(path, session_id))
         self.path, self.offset, self.index, self.mtime = path, offset, index, mtime
         self._clear_drain_buffer()
+        # Only bytes read from the top can later prove a same-size mtime change was a mere touch.
+        self._consumed_digest = hashlib.sha256() if offset == 0 else None
         if session_id:
             if provenance is not TranscriptProvenance.EXACT:
                 # The id was read off a guessed file; an exact claim would launder it.
@@ -746,6 +761,7 @@ class TranscriptSource(Source):
         """Forget an accepted file that vanished; collision rejection is staged."""
         self.path = None
         self.offset = self.index = self.mtime = 0
+        self._consumed_digest = None
         self._clear_drain_buffer()
         self._watch_gate.release()
         self._reset_stream()
@@ -939,7 +955,25 @@ class TranscriptSource(Source):
         if end is not None:
             self._held_tail_end, self._caught_up = end, True
 
-    async def _drain(self) -> Batch:  # noqa: PLR0915 (one over, from the stream-reset hook)
+    def _digest_consumed(self, length: int) -> None:
+        """Hash the buffered bytes the cursor advances past; a held tail waits until consumed."""
+        if self._consumed_digest is not None:
+            start = self._drain_buffer_start
+            self._consumed_digest.update(self._drain_buffer[start : start + length])
+
+    async def _read_bytes_unchanged(self, path: Path, end: int) -> bool:
+        """Whether ``path`` still starts with exactly the ``end`` bytes this source has read."""
+        if self._consumed_digest is None:
+            return False
+        expected = self._consumed_digest.copy()
+        expected.update(self._drain_buffer[self._drain_buffer_start :])
+        # No state changes before this await, so a cancelled check simply reruns on the next poll.
+        unchanged = await asyncio.to_thread(_prefix_digest, path, end) == expected.digest()
+        if unchanged:
+            logger.debug("transcript %s was touched without a content change", path)
+        return unchanged
+
+    async def _drain(self) -> Batch:  # noqa: PLR0915 (stream-reset hook and consumed digest)
         """Read and parse one bounded, cancellation-safe batch."""
         assert self.path is not None
         path, offset, index, mtime = self.path, self.offset, self.index, self.mtime
@@ -951,11 +985,17 @@ class TranscriptSource(Source):
         self._caught_up = False
         st = path.stat()
         size = st.st_size
-        # Same-length rewrite is indistinguishable from no-op; guessing wrong corrupts.
         buffered_end = offset + len(self._drain_buffer) - self._drain_buffer_start
-        if size < buffered_end or (size == buffered_end and st.st_mtime_ns != mtime):
+        # Same size, new mtime: re-read from the top unless the bytes read so far are proven
+        # unchanged (an mtime-only touch); guessing wrong corrupts.
+        if size < buffered_end or (
+            size == buffered_end
+            and st.st_mtime_ns != mtime
+            and not await self._read_bytes_unchanged(path, buffered_end)
+        ):
             self._log_rewrite(path, size, buffered_end, mtime, st.st_mtime_ns)
             offset = index = 0
+            self._consumed_digest = hashlib.sha256()
             self._clear_drain_buffer()
             self._reset_stream()
         if self._nothing_new(size, offset, st.st_mtime_ns, mtime):
@@ -993,6 +1033,7 @@ class TranscriptSource(Source):
             record_offset += len(raw) + 1
             index += 1
             consumed = separator + 1
+        self._digest_consumed(record_offset - offset)
         offset = record_offset
 
         progressed = offset != self.offset

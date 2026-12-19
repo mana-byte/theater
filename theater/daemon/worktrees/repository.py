@@ -31,7 +31,10 @@ def _git(
     """
     kwargs.setdefault("encoding", "utf-8")
     kwargs.setdefault("errors", "backslashreplace")
-    command = "-".join(argv[1:3])
+    args = argv[1:]
+    while args[:1] == ["-c"]:  # `-c name=value` overrides precede the subcommand
+        args = args[2:]
+    command = "-".join(args[:2])
     with timing.span(GIT_COMMAND, command=command, cwd=kwargs.get("cwd")) as sp:
         try:
             proc = subprocess.run(argv, **kwargs)  # noqa: PLW1510  (callers pass check=)
@@ -54,6 +57,20 @@ def _git(
         if proc.returncode not in expected_returncodes:
             sp.set_result("error", error_type="git_error")
         return proc
+
+
+def parallel_checkout(repo_root: str) -> list[str]:
+    """One checkout worker per core (Git defaults to one) unless config already sets a count."""
+    configured = _git(
+        ["git", "config", "--get", "checkout.workers"],
+        expected_returncodes=(0, 1),
+        cwd=repo_root,
+        check=False,
+        capture_output=True,
+        text=True,
+        timeout=GIT_QUERY_TIMEOUT_SECONDS,
+    )
+    return [] if configured.returncode == 0 else ["-c", "checkout.workers=0"]
 
 
 def is_git_repo(path: str) -> bool:

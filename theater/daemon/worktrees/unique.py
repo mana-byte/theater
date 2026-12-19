@@ -15,7 +15,7 @@ from theater.constants.worktree import (
     INDETERMINATE_RCS,
 )
 from theater.daemon.worktrees.paths import branch_name, worktree_path
-from theater.daemon.worktrees.repository import _git, main_repo_root
+from theater.daemon.worktrees.repository import _git, main_repo_root, parallel_checkout
 from theater.models import BadRequest
 
 logger = logging.getLogger("theater.worktree")
@@ -54,7 +54,7 @@ def create_worktree(*, repo_root: str, child_id: str, base_branch: str | None = 
     if check.returncode == 0:
         raise BadRequest(f"branch {branch!r} already exists")
 
-    args = ["git", "worktree", "add", "-b", branch, wt_path]
+    args = ["git", *parallel_checkout(repo_root), "worktree", "add", "-b", branch, wt_path]
     if base_branch:
         args.append(base_branch)
 

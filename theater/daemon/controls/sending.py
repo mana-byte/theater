@@ -122,6 +122,7 @@ class SendControls(ControlHost):
     async def _prepare_send(self, request: _SendRequest) -> tuple[ControlRoute, bool]:
         participant_id = request.participant_id
         self._gates.authorize(participant_id, request.caller_id, ACTION_SEND)
+        self._require_live(participant_id)
         route = self.route_for(participant_id, RuntimeCapability.SEND)
         if route.transport is None:
             raise NotAddressable(

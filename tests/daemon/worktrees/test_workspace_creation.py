@@ -23,6 +23,7 @@ from theater.daemon.frontend.workspace_handlers import WORKSPACE_HANDLERS, works
 from theater.daemon.operations import OperationService
 from theater.daemon.persistence.store import Store
 from theater.daemon.schema import workspaces as workspaces_table
+from theater.daemon.worktrees import identity
 from theater.daemon.worktrees.paths import named_branch_name, named_worktree_path
 from theater.daemon.worktrees.service import (
     WorkspaceDeleting,
@@ -37,6 +38,7 @@ from theater.frontend.dto.workspaces import WorkspaceState as PublicWorkspaceSta
 from theater.frontend.schemas import validator_for
 from theater.models import (
     BadRequest,
+    WorkspaceState,
 )
 
 
@@ -219,6 +221,30 @@ async def test_linked_checkout_head_is_captured_for_unique_workspace(
     assert workspace.canonical_repository_root == repository
     assert workspace.resolved_base_commit == linked_head
     assert git(workspace.path, "rev-parse", "HEAD") == linked_head
+
+
+async def test_creation_verifies_identity_without_scanning_the_working_tree(
+    repository: str, workspace_services, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A status scan of a fresh 100k-file checkout outlasts Git's query timeout."""
+    _store, _operations, service = workspace_services
+    calls: list[list[str]] = []
+    real_git = identity._git
+
+    def recording(argv, **kwargs):
+        calls.append(argv)
+        return real_git(argv, **kwargs)
+
+    monkeypatch.setattr(identity, "_git", recording)
+    reservation = await service.reserve(
+        WorkspaceRequest(cwd=repository, worktree=True), reservation_id="reservation-no-scan"
+    )
+    intent = identity.inspect_creation_intent(reservation.workspace)
+
+    assert reservation.workspace.state == WorkspaceState.ACTIVE.value
+    assert intent.state is identity.CreationIntentState.READY
+    assert ["git", "worktree", "list", "--porcelain", "-z"] in calls
+    assert [argv for argv in calls if "status" in argv] == []
 
 
 async def test_named_workspace_joins_then_retained_branch_blocks_recreation(

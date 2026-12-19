@@ -1,4 +1,4 @@
-"""Scoped presence invalidation: named terminals only, coalesced publication."""
+"""Scoped presence invalidation: named terminals only, net-change publication."""
 
 from __future__ import annotations
 
@@ -124,14 +124,23 @@ class TerminalService:
         return response
 
 
-@pytest.fixture
-async def scoped_monitor():
+def _scoped_monitor(**options) -> SimpleNamespace:
     registry = Registry()
     service = TerminalService(registry)
-    monitor = PresenceMonitor(registry, clock=Clock(), stale_after=5.0, publish_window=0.05)
+    monitor = PresenceMonitor(
+        registry, clock=Clock(), stale_after=5.0, publish_window=0.05, **options
+    )
     monitor.configure_terminal_service(service)
-    yield SimpleNamespace(monitor=monitor, service=service, registry=registry, clock=monitor._clock)
-    await monitor.aclose()
+    return SimpleNamespace(
+        monitor=monitor, service=service, registry=registry, clock=monitor._clock
+    )
+
+
+@pytest.fixture
+async def scoped_monitor():
+    scoped = _scoped_monitor()
+    yield scoped
+    await scoped.monitor.aclose()
 
 
 async def _settle(monitor: PresenceMonitor, *, timeout: float = 5.0) -> None:
@@ -243,7 +252,7 @@ async def test_stale_generation_scoped_invalidation_is_noop(scoped_monitor) -> N
     assert not monitor._wake.is_set()
 
 
-async def test_invalidation_safety_is_immediate_and_journal_coalesces_per_wave(
+async def test_invalidation_safety_is_immediate_and_only_net_changes_are_journaled(
     scoped_monitor,
 ) -> None:
     monitor, service = scoped_monitor.monitor, scoped_monitor.service
@@ -252,21 +261,61 @@ async def test_invalidation_safety_is_immediate_and_journal_coalesces_per_wave(
     await _both_absent(scoped_monitor)
     assert sorted(changes) == [P1, P2]  # refresh batches its publications before returning
 
-    for revision in (2, 3):
+    for revision, state in ((2, "absent"), (3, "absent"), (4, "present")):
         settled = monitor.revision
-        service.responses[T1].append(result("absent", revision, T1))
+        service.responses[T1].append(result(state, revision, T1))
         monitor.invalidate_provider("provider-a", 7, invalidated_terminals=[T1])
-        # Safety is immediate in memory; only the journal callback waits in the window.
+        # Safety is immediate in memory; only the journal waits for the wave to settle.
         assert monitor.revision > settled
         assert monitor.snapshot(P1).state is PresenceState.UNKNOWN
         await _settle(monitor)
-        assert changes.count(P1) == revision - 1  # the wave is still coalesced
-        await wait_until(
-            lambda revision=revision: changes.count(P1) == revision,
-            what="coalesced publication",
-        )
-        assert changes.count(P1) == revision  # one batched publication per wave
-        assert changes[-1] == P1  # the fired timer re-arms for the next wave
+        await wait_until(lambda: not monitor._publisher._pending, what="the wave's delivery")
+    # Waves that settle back journal nothing; the timer still delivers the one that moves.
+    assert sorted(changes) == [P1, P1, P2]
+
+
+async def test_a_wholesale_wave_that_settles_back_journals_nothing(scoped_monitor) -> None:
+    monitor, service = scoped_monitor.monitor, scoped_monitor.service
+    changes: list[str] = []
+    monitor._on_change = changes.append
+    await _both_absent(scoped_monitor)
+    settled = monitor.revision
+
+    monitor.invalidate_provider("provider-a", 7)
+    assert monitor.revision > settled  # safety is immediate in memory
+    assert monitor.snapshot(P1).state is monitor.snapshot(P2).state is PresenceState.UNKNOWN
+    window = monitor._publisher._timer
+    await wait_until(lambda: monitor._publisher._timer is not window, what="the first window")
+    assert sorted(changes) == [P1, P2]  # re-inspection outlasts the window: the churn is held
+
+    service.responses[T1].append(result("absent", 2, T1))
+    service.responses[T2].append(result("absent", 2, T2))
+    await monitor.refresh()  # the woken loop's re-inspection, ending in a forced flush
+    assert monitor.snapshot(P1).state is monitor.snapshot(P2).state is PresenceState.ABSENT
+    assert sorted(changes) == [P1, P2]
+
+
+async def test_held_churn_outlives_a_forced_flush_but_is_journaled_after_the_hold(
+    monkeypatch,
+) -> None:
+    scoped = _scoped_monitor(transient_wait=0.2)
+    monitor, service = scoped.monitor, scoped.service
+    journaled: list[tuple[str, PresenceState]] = []
+    monitor._on_change = lambda pid: journaled.append((pid, monitor.snapshot(pid).state))
+    try:
+        await _both_absent(scoped)
+        journaled.clear()
+        # A provider reconnect slower than the hold: transient churn that never settles.
+        service.connections.generation = 8
+        monkeypatch.setattr(service.connections, "current_generation", lambda _provider: None)
+        await monitor.refresh()  # ends in a forced flush
+        assert monitor.snapshot(P1).reason == "provider-generation-stale"
+        assert journaled == []
+
+        await wait_until(lambda: not monitor._publisher._pending, what="the hold's expiry")
+        assert sorted(journaled) == [(P1, PresenceState.UNKNOWN), (P2, PresenceState.UNKNOWN)]
+    finally:
+        await monitor.aclose()
 
 
 async def test_shutdown_drops_pending_publications_and_cancels_timers(scoped_monitor) -> None:

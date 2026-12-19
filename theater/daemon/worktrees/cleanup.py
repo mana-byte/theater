@@ -15,6 +15,7 @@ from theater.daemon.worktrees.identity import (
     PartialCreationInspection,
     inspect_partial_creation,
     inspect_registered_worktree,
+    is_worktree_dirty,
     validate_canonical_repository,
 )
 from theater.daemon.worktrees.repository import _git
@@ -76,6 +77,7 @@ def cleanup_exact_worktree(
     if force_branch and not delete_branch:
         raise ValueError("force_branch requires delete_branch")
     inspection = inspect_registered_worktree(record, force=force)
+    was_dirty = is_worktree_dirty(inspection.path)
     args = ["git", "worktree", "remove"]
     if force:
         args.append("--force")
@@ -89,7 +91,7 @@ def cleanup_exact_worktree(
         timeout=GIT_WORKTREE_REMOVE_TIMEOUT_SECONDS,
     )
     if removed.returncode != 0:
-        dirty = "; workspace was dirty" if inspection.dirty else ""
+        dirty = "; workspace was dirty" if was_dirty else ""
         detail = removed.stderr.strip() or removed.stdout.strip() or "no diagnostic"
         return ExactCleanupResult(
             False,

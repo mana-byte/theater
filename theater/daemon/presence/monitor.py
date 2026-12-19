@@ -59,7 +59,10 @@ class PresenceMonitor:
         self._stale_after = stale_after
         self._clock = clock
         self._on_change = on_change
-        self._publisher = PresenceChangePublisher(self._emit_change, window=publish_window)
+        # Transient churn is held as long as admission waits it out before refusing.
+        self._publisher = PresenceChangePublisher(
+            self._emit_change, self.snapshot, window=publish_window, hold=transient_wait
+        )
         self._revision = 0
         self._revision_event = asyncio.Event()
         self._wake = asyncio.Event()
@@ -118,21 +121,23 @@ class PresenceMonitor:
         """Project presence against a binding read inside the caller's transaction."""
         if self._stopping:
             return PresenceSnapshot(PresenceState.UNKNOWN, "monitor-closed", self._revision, None)
-        provider = self._provider.snapshot_for_binding(
+        snapshot = self._provider.snapshot_for_binding(
             participant_id,
             binding,
             revision=self._revision,
             stale_after=self._stale_after,
             allow_reconciling=allow_reconciling,
         )
-        if provider is not None:
-            return provider
-        return PresenceSnapshot(
-            PresenceState.UNKNOWN,
-            "no-terminal-presence-evidence",
-            self._revision,
-            None,
-        )
+        if snapshot is None:
+            snapshot = PresenceSnapshot(
+                PresenceState.UNKNOWN,
+                "no-terminal-presence-evidence",
+                self._revision,
+                None,
+            )
+        # Journal events and state snapshots project only through here: track what they show.
+        self._publisher.shown(participant_id, snapshot.state)
+        return snapshot
 
     async def refresh(self, *, reuse_within: float = 0.0) -> None:
         """Refresh every participant, except those observed within ``reuse_within`` seconds."""
@@ -285,6 +290,7 @@ class PresenceMonitor:
             live_ids = {participant.id for participant in participants}
             for participant_id in self._published_states.keys() - live_ids:
                 self._published_states.pop(participant_id, None)
+            self._publisher.retain(live_ids)
             self._provider.retain(live_ids)
             self._publisher.flush()
 
@@ -356,11 +362,8 @@ class PresenceMonitor:
         self._publisher.publish(participant_id)
 
     def _emit_change(self, participant_id: str) -> None:
-        try:
-            if self._on_change is not None:
-                self._on_change(participant_id)
-        except Exception:
-            logger.exception("publishing presence change for %s failed", participant_id)
+        if self._on_change is not None:
+            self._on_change(participant_id)  # the publisher logs failures, forgets what clients saw
 
     def _bump_revision(self) -> None:
         self._revision += 1

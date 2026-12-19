@@ -243,7 +243,7 @@ async def test_expired_provider_evidence_publishes_unknown_once(provider_monitor
     assert changes == ["participant-a", "participant-a"]
 
 
-async def test_successful_refresh_batches_expiry_and_recovery_into_one_publication(
+async def test_expiry_recovered_within_one_refresh_protects_but_publishes_nothing(
     provider_monitor,
 ) -> None:
     monitor, service, _registry, clock = provider_monitor
@@ -260,10 +260,10 @@ async def test_successful_refresh_batches_expiry_and_recovery_into_one_publicati
     await monitor.refresh()
 
     # Expiry protects through the snapshot and revisions at once; the journal
-    # sees one coalesced publication per refresh, carrying the settled state.
+    # sees nothing, since the refresh settled where it last published.
     assert monitor.revision > revisions
     assert monitor.snapshot("participant-a").state is PresenceState.ABSENT
-    assert states == [PresenceState.ABSENT, PresenceState.ABSENT]
+    assert states == [PresenceState.ABSENT]
 
 
 async def test_refresh_rechecks_focus_immediately_before_each_delivery(provider_monitor) -> None:
