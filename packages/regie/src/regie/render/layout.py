@@ -22,6 +22,7 @@ from regie.ui_constants import (
 )
 from regie.render.glyphs import node_label, separator_label
 from regie.render.menu import menu_label
+from regie.tree import program_node
 from regie.tree_nodes import RawRenderNode, RenderNode, TreeNode
 
 #: A stable row identity for widget reconciliation; the first element namespaces the row kind.
@@ -156,35 +157,6 @@ def _labelled(
     )
 
 
-def _program_leaves(unmanaged: list[dict]) -> list[RenderNode]:
-    """Program panes as ordinary root leaves of the same tree, just before the menu.
-
-    The pane id is plumbing, never shown: a row is named by its alias, its detected
-    harness, or its command. ``kind="program"`` lets the renderer give these leaves
-    their own look ($ prompt glyph, secondary colour) so they stand out from agents.
-    """
-    leaves: list[RenderNode] = []
-    for u in unmanaged:
-        leaf: RawRenderNode = {
-            "kind": "program",
-            "id": u.get("pane", "????????"),
-            "tier": "external",
-            "harness": u.get("harness") or u.get("command", "?"),
-            "icon": u.get("icon"),
-            "name": u.get("name") or u.get("harness") or u.get("command") or "?",
-            "status": "idle",
-            "cwd": u.get("cwd"),
-            "tmux_pane": u.get("pane"),
-            "addressable": False,
-            "children": [],
-        }
-        glyph = u.get("glyph")
-        if isinstance(glyph, str) and glyph:
-            leaf["glyph"] = glyph
-        leaves.append(leaf)
-    return leaves
-
-
 def render_tree(
     tree: list[TreeNode] | list[dict],
     unmanaged: list[dict] | None = None,
@@ -196,12 +168,14 @@ def render_tree(
 
     Keys are stable reconcile ids; prefixes are carried so spinner ticks re-render
     leaves without re-walking the tree. Program panes are root leaves of the same
-    tree as the agents; the options menu stays the last root.
+    tree as the agents; the options menu stays the last root. ``unmanaged`` is the
+    fallback for raw callers without a projection: the app instead passes programs
+    through ``tree_for_projection`` so layout order and sections apply to them.
     """
     # Raw renderer callers retain their dictionaries and missing-field fallbacks.
     nodes = cast(Sequence[RenderNode], tree)
     if unmanaged:
-        nodes = [*nodes, *_program_leaves(unmanaged)]
+        nodes = [*nodes, *(program_node(row) for row in unmanaged)]
     if menu is not None:  # the options menu is one more root, last
         nodes = [*nodes, menu]
     lines = [_labelled(row, cwd_segments=cwd_segments) for row in _walk(nodes, is_first_root=True)]

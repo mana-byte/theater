@@ -9,7 +9,13 @@ from typing import TypeGuard, cast
 from regie.formatting import participant_label, shorten_path
 from regie.marks import MarkKind, RowMark
 from regie.tree_layout import TreeLayout
-from regie.tree_nodes import ParticipantNode, PendingSpawnNode, SeparatorNode, TreeNode
+from regie.tree_nodes import (
+    ParticipantNode,
+    PendingSpawnNode,
+    ProgramNode,
+    SeparatorNode,
+    TreeNode,
+)
 from theater.frontend import Participant, StateProjection
 
 
@@ -101,6 +107,32 @@ def _separator_node(separator_id: str, name: str, *, collapsed: bool) -> Separat
     }
 
 
+def program_node(row: dict) -> ProgramNode:
+    """One unmanaged program pane as a leaf of the same tree as the agents.
+
+    The pane id is plumbing, never shown: a row is named by its alias, its detected
+    harness, or its command. ``kind="program"`` lets the renderer give these leaves
+    their own look so they stand out from agents.
+    """
+    node: ProgramNode = {
+        "id": row.get("pane", "????????"),
+        "kind": "program",
+        "tier": "external",
+        "harness": row.get("harness") or row.get("command", "?"),
+        "icon": row.get("icon"),
+        "name": row.get("name") or row.get("harness") or row.get("command") or "?",
+        "status": "idle",
+        "cwd": row.get("cwd"),
+        "tmux_pane": row.get("pane"),
+        "addressable": False,
+        "children": [],
+    }
+    glyph = row.get("glyph")
+    if isinstance(glyph, str) and glyph:
+        node["glyph"] = glyph
+    return node
+
+
 #: The status a folded heading shows for its hidden agents, strongest first: attention goes to
 #: what needs the human, while the badge (`_FOLD_DISPLAY`) lists the worst first.
 _FOLD_STATUSES = ("awaiting_input", "dead", "working")
@@ -182,10 +214,13 @@ def tree_for_projection(
     layout: TreeLayout | None = None,
     pending_spawn: Mapping[str, object] | None = None,
     marks: Mapping[str, RowMark] | None = None,
+    programs: list[dict] | None = None,
 ) -> list[TreeNode]:
     """Adapt public participants to the presentation renderer's nested forest.
 
     A pending spawn is drawn last among the roots, where Theater places a new agent.
+    Program panes are roots of the same forest, ordered with the agents by the layout
+    so separators, moves and section folds apply to them too.
     """
     participants = projection.participants
     nodes = {
@@ -197,6 +232,7 @@ def tree_for_projection(
         )
         for participant_id, item in participants.items()
     }
+    program_nodes = {node["id"]: node for node in (program_node(row) for row in programs or [])}
     groups = participant_groups(projection)
     active_layout = layout or TreeLayout()
 
@@ -230,6 +266,10 @@ def tree_for_projection(
                 if item_id not in ancestry and item_id not in visited:
                     built.append(build(item_id, ancestry))
                 continue
+            program = program_nodes.get(item_id)
+            if program is not None:
+                built.append(program.copy())
+                continue
             record = active_layout.separators.get(item_id)
             name = record.get("name") if record is not None else None
             if isinstance(name, str) and (name or item_id == active_layout.pending):
@@ -237,7 +277,7 @@ def tree_for_projection(
                 built.append(_separator_node(item_id, name, collapsed=collapsed))
         return _sections(built)
 
-    roots = build_siblings(None, groups.siblings[None], frozenset())
+    roots = build_siblings(None, [*groups.siblings[None], *program_nodes], frozenset())
     for participant_id in groups.ordered_ids:
         if participant_id not in visited:
             roots.append(build(participant_id, frozenset()))

@@ -281,11 +281,11 @@ class MenuActions(_AppBase):
         )
 
     def _menu_separator(self, origin: Key | None) -> MenuItem:
-        fits = origin is not None and origin[0] in {"p", "s"}
+        fits = origin is not None and origin[0] in {"p", "s", "u"}
         return MenuItem(
             "separator",
             "Add separator",
-            "a named divider above the row you came from" if fits else "needs an agent or heading",
+            "a named divider above the row you came from" if fits else "needs a row or heading",
             enabled=fits,
             run=self.action_add_separator,
             shortcut=self._menu_shortcut("add_separator"),

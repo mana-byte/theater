@@ -7,6 +7,7 @@ from pathlib import Path
 from types import MappingProxyType
 
 import pytest
+from regie.contracts import UnmanagedPane
 from regie.paths import RegiePaths
 from regie.render.glyphs import separator_label
 from regie.tree_layout import TreeLayout
@@ -339,3 +340,86 @@ async def test_a_hovered_or_selected_separator_draws_heavy_rails_to_what_it_can_
         # An await route pulsing along its branch takes over from the highlight.
         below.set_overlay({(1, 0): (">", "$warning")})
         await wait_until(pilot, lambda: below.render_line(1).text.strip()[:4] == ">── ")
+
+
+async def test_jk_reorders_a_program_row_with_the_root_agents(tmp_path: Path) -> None:
+    path = tmp_path / "tree-layout.json"
+    app, _client, presentation = build_app(tree_layout_path=path)
+    presentation.unmanaged = (UnmanagedPane("%9", "nvim", "/workspace"),)
+
+    async with app.run_test() as pilot:
+        tree = app.query_one(ParticipantTree)
+        await wait_until(pilot, lambda: ("u", "%9") in tree.selectable_keys)
+        tree.select_key(("u", "%9"))
+        await pilot.press("shift+k")
+        await wait_until(
+            pilot,
+            lambda: (
+                [key for key in tree.selectable_keys if key[0] in {"p", "u"}]
+                == [("p", "participant-1"), ("u", "%9"), ("p", "participant-2")]
+            ),
+        )
+        assert tree.selected_key == ("u", "%9")
+
+    loaded, warning = TreeLayout.load(path)
+    assert warning is None
+    assert loaded.orders[""] == ["participant-1", "%9", "participant-2"]
+
+
+async def test_add_separator_above_a_program_row_heads_and_folds_its_section(
+    tmp_path: Path,
+) -> None:
+    path = tmp_path / "tree-layout.json"
+    app, _client, presentation = build_app(tree_layout_path=path)
+    presentation.unmanaged = (UnmanagedPane("%9", "nvim", "/workspace"),)
+
+    async with app.run_test() as pilot:
+        tree = app.query_one(ParticipantTree)
+        await wait_until(pilot, lambda: ("u", "%9") in tree.selectable_keys)
+        tree.select_key(("u", "%9"))
+        await pilot.press("minus")
+        await wait_until(pilot, lambda: bool(app.query(NameEditor)))
+        await pilot.press(*"Tools", "enter")
+        await wait_until(pilot, path.exists)
+        separator_key = tree.selected_key
+        assert separator_key is not None and separator_key[0] == "s"
+        nodes = {key: node for _, node, key, _, _ in tree.tree_lines}
+        assert nodes[separator_key]["count"] == 1  # the heading counts the program row
+
+        await pilot.press("enter")  # fold the section: the program row hides with it
+        await wait_until(pilot, lambda: ("u", "%9") not in tree.selectable_keys)
+        await pilot.press("enter")
+        await wait_until(pilot, lambda: ("u", "%9") in tree.selectable_keys)
+
+    loaded, warning = TreeLayout.load(path)
+    assert warning is None
+    assert loaded.separators[separator_key[1]] == {"name": "Tools"}
+    assert loaded.orders[""] == ["participant-1", "participant-2", separator_key[1], "%9"]
+
+
+async def test_x_on_a_folded_separator_spares_the_program_panes_it_hides(
+    tmp_path: Path,
+) -> None:
+    path = RegiePaths(tmp_path).tree_layout_path
+    separator_id = "sep:1234abcd"
+    TreeLayout(
+        orders={"": ["participant-1", separator_id, "participant-2", "%9"]},
+        separators={separator_id: {"name": "Backend", "collapsed": True}},
+    ).save(path)
+    app, client, presentation = build_app(tree_layout_path=path)
+    presentation.unmanaged = (UnmanagedPane("%9", "nvim", "/workspace"),)
+
+    async with app.run_test() as pilot:
+        tree = app.query_one(ParticipantTree)
+        key = ("s", separator_id)
+        await wait_until(pilot, lambda: key in tree.selectable_keys)
+        # The collapsed section hides the agent and the program pane below it.
+        assert ("p", "participant-2") not in tree.selectable_keys
+        assert ("u", "%9") not in tree.selectable_keys
+        tree.select_key(key)
+        await pilot.press("x")
+        await wait_until(pilot, lambda: client.participants.terminated == ["participant-2"])
+        await wait_until(pilot, lambda: key not in tree.selectable_keys)
+        assert ("u", "%9") in tree.selectable_keys  # the pane reappears with its section gone
+
+    assert presentation.killed_programs == []  # left running: no local kill either

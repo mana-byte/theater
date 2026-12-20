@@ -154,7 +154,6 @@ class ParticipantTree(TreeMotion, TreeMenu, VerticalScroll):
         self._menu_return: Key | None = None
         self._menu_hidden = False
         self._tree_nodes: list[TreeNode] = []
-        self._unmanaged: list[dict] | None = None
 
     @property
     def selected_id(self) -> str | None:
@@ -226,11 +225,12 @@ class ParticipantTree(TreeMotion, TreeMenu, VerticalScroll):
             layout=layout,
             pending_spawn=pending_spawn,
             marks=marks,
+            programs=unmanaged,
         )
         self._hidden_owner = _hidden_owners(tree)
         reasons = stage_reasons or {}
         self._add_stage_reasons(tree, reasons)
-        self._tree_nodes, self._unmanaged = tree, unmanaged
+        self._tree_nodes = tree
         self._menu_hidden = pending_spawn is not None  # the new agent's row is where to look
         self._participant_detail = "description" if participant_detail == "description" else "cwd"
         self._cwd_segments = cwd_segments
@@ -328,7 +328,6 @@ class ParticipantTree(TreeMotion, TreeMenu, VerticalScroll):
             menu = menu_nodes(self.menu_source(), self._menu_view, open=opened)
         return render_tree(
             self._tree_nodes,
-            unmanaged=self._unmanaged,
             cwd_segments=self._cwd_segments,
             menu=menu,
         )
