@@ -205,7 +205,7 @@ async def test_export_key_writes_both_files_and_copies_the_json_path(
 
 
 @pytest.mark.parametrize("filtered", [False, True])
-async def test_export_warns_when_no_records_are_visible(
+async def test_export_is_silent_when_no_records_are_visible(
     tmp_path, monkeypatch: pytest.MonkeyPatch, filtered: bool
 ) -> None:
     notifications: list[tuple[str, str]] = []
@@ -226,7 +226,7 @@ async def test_export_warns_when_no_records_are_visible(
 
         await view._export()
 
-    assert notifications == [("nothing to export", "warning")]
+    assert notifications == []
     assert not tuple(tmp_path.iterdir())
 
 

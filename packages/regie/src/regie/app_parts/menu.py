@@ -70,6 +70,7 @@ class MenuActions(_AppBase):
         recover = self._menu_transcript(origin)
         items = [
             self._menu_spawn(),
+            self._menu_programs(),
             MenuItem(
                 "resume",
                 "Resume",
@@ -237,6 +238,35 @@ class MenuActions(_AppBase):
             "start a fresh session",
             choices=choices,
             shortcut=self._menu_shortcut("spawn"),
+        )
+
+    def _menu_programs(self) -> MenuItem:
+        """Configured programs, then the manual leaf that takes any command line."""
+        choices = (
+            *(
+                MenuItem(
+                    spec.name,
+                    spec.name,
+                    " ".join(spec.argv),
+                    glyph=spec.glyph,
+                    run=partial(self.launch_program, spec),
+                )
+                for spec in self.settings.programs
+            ),
+            MenuItem(
+                "manual",
+                "Run manually",
+                "type any command line",
+                glyph="$",
+                run=self.action_run_program,
+            ),
+        )
+        return MenuItem(
+            "programs",
+            "Programs",
+            "from regie/config.toml, or type one",
+            choices=Loaded(choices),
+            shortcut=self._menu_shortcut("programs"),
         )
 
     def _menu_harness(self, choice: SpawnChoice) -> MenuItem:

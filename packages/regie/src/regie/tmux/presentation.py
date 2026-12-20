@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import os
-from collections.abc import Iterable, Mapping
+import re
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 
 from regie.contracts import LocalPresentationTarget, StageTarget, UnmanagedPane
@@ -12,7 +13,10 @@ from regie.tmux.clipboard import copy_to_system_clipboard
 from regie.tmux.command import TmuxError, run
 from regie.tmux.discovery import capture_process_snapshot, detect_harness
 from regie.tmux.identity import PaneSnapshot, exact_match, pane_inventory, pane_snapshot
+from regie.tmux.presence import observe_presence
 from regie.tmux.session import TmuxPresentationSession
+
+_PANE_ID = re.compile(r"^%[0-9]+$")
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,7 +189,11 @@ class TmuxPresentation:
     async def unmanaged_panes(
         self, *, harness_commands: Mapping[str, tuple[str, ...]]
     ) -> tuple[UnmanagedPane, ...]:
-        """Discover known harness panes without manufacturing a stageable identity."""
+        """Discover every unmarked pane as a program row, without manufacturing a control identity.
+
+        Panes running a known harness command keep their harness label and icon; any other
+        pane is listed under its own command. Each row is stageable through a local fence.
+        """
         await self._require_regie_window()
         snapshots = await pane_inventory()
         expected_server = self._session.server_identity
@@ -206,21 +214,23 @@ class TmuxPresentation:
             if snapshot.dead or snapshot.pane_id == current_pane or any(identity_values):
                 continue
             candidates.append(snapshot)
-        if not candidates or not harness_commands:
+        if not candidates:
             self._replace_local_targets({})
             return ()
-        processes = await asyncio.to_thread(capture_process_snapshot)
+        processes = await asyncio.to_thread(capture_process_snapshot) if harness_commands else None
         rows: list[UnmanagedPane] = []
         local_targets: dict[str, _LocalFence] = {}
         for snapshot in candidates:
-            harness = detect_harness(
-                snapshot.executable,
-                snapshot.pane_pid,
-                processes,
-                harness_commands,
+            harness = (
+                detect_harness(
+                    snapshot.executable,
+                    snapshot.pane_pid,
+                    processes,
+                    harness_commands,
+                )
+                if processes is not None
+                else None
             )
-            if harness is None:
-                continue
             local_targets[snapshot.pane_id] = _LocalFence(
                 server_identity=snapshot.server_identity,
                 pane_pid=snapshot.pane_pid,
@@ -237,6 +247,58 @@ class TmuxPresentation:
             )
         self._replace_local_targets(local_targets)
         return tuple(rows)
+
+    async def run_program(self, argv: Sequence[str], *, cwd: str) -> str:
+        """Start one user-typed program in a new detached window of Régie's own session.
+
+        The pane is deliberately unmarked: it is a local program row, never a provider
+        terminal, so the daemon never gains a control route to it.
+        """
+        if not argv or any(not value for value in argv):
+            raise TmuxError("a program needs a non-empty command")
+        if any(character in value for value in (*argv, cwd) for character in "\x00\r\n"):
+            raise TmuxError("program values contain an invalid control character")
+        session = await self._session.require_session()
+        output = await run(
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            f"{session}:",
+            "-c",
+            cwd,
+            "--",
+            *argv,
+        )
+        pane_id = output.strip()
+        if not _PANE_ID.fullmatch(pane_id):
+            raise TmuxError("tmux did not identify the new program pane")
+        return pane_id
+
+    async def kill_program_pane(self, pane_id: str) -> None:
+        """Kill a discovered program pane, fail-closed on human presence like the daemon.
+
+        The pane must still match its discovered identity, no input-capable client may be
+        using it (UNKNOWN protects like PRESENT), and a staged pane is unstaged first so
+        local input focus is released before the kill.
+        """
+        snapshot = await pane_snapshot(pane_id)
+        self._check_local(pane_id, snapshot)
+        assert snapshot is not None
+        evidence = await observe_presence(snapshot)
+        if evidence.state != "absent":
+            raise TmuxError(
+                f"cannot kill the program pane: human presence is {evidence.state} "
+                f"({evidence.reason})"
+            )
+        if self._active_local_target == pane_id:
+            await self.unstage_terminal(LocalPresentationTarget(pane_id))
+        async with self._lock:
+            self._check_local(pane_id, await pane_snapshot(pane_id))
+            await run("kill-pane", "-t", pane_id)
+            self._local_targets.pop(pane_id, None)
 
     def _replace_local_targets(self, targets: dict[str, _LocalFence]) -> None:
         active = self._active_local_target

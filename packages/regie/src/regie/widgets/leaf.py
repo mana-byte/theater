@@ -475,7 +475,7 @@ class AgentLeaf(MarqueeMixin, WipeMixin):
 
     def _name_span(self) -> tuple[int, int] | None:
         """Column range of the row-2 name text within this leaf's content area."""
-        if self._key[0] != "p":
+        if self._key[0] not in {"p", "u"}:
             return None
         span = self._row2.name_span
         if span is None:
@@ -503,10 +503,18 @@ class AgentLeaf(MarqueeMixin, WipeMixin):
         return current if isinstance(current, str) and current else ""
 
     def _commit_rename(self, name: str) -> None:
-        participant_id = self.participant_id
+        target = self.participant_id
+        if target is None:
+            return
+        if self._key[0] == "u":
+            # A program row has no daemon participant: its alias stays in Régie.
+            submit = getattr(self.app, "submit_program_rename", None)
+            if callable(submit):
+                submit(target, name)
+            return
         submit = getattr(self.app, "submit_rename", None)
-        if participant_id is not None and callable(submit):
-            submit(participant_id, name)
+        if callable(submit):
+            submit(target, name)
 
     async def _on_click(self, event: events.Click) -> None:
         event.stop()

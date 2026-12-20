@@ -7,7 +7,7 @@ from regie.render.layout import render_tree, row_count
 from regie.render.menu import menu_label
 from regie.render.routing import section_arms
 
-from packages.regie.tests.support.tree_nodes import PARENT
+from packages.regie.tests.support.tree_nodes import PARENT, UNMANAGED
 from packages.regie.tests.support.tree_nodes import label_rows as _label_rows
 
 ROOT = ("g", "options")
@@ -45,6 +45,17 @@ def test_folded_the_menu_is_one_line_and_the_last_agent_stops_being_last():
     assert [prefix for _, _, _, prefix, _ in lines] == ["├── ", "├── ", "└── "]
     assert label_rows(lines[-1][0]) == ["└── + options · ctrl+p"]
     assert row_count(ROOT, lines[-1][1]) == 1
+
+
+def test_program_leaves_sit_between_the_agents_and_the_menu():
+    menu = menu_nodes(_items(), MenuView(), open=False)
+    lines = render_tree([_agent("aaa")], unmanaged=[UNMANAGED], menu=menu)
+
+    assert [key for _, _, key, _, _ in lines] == [
+        ("p", "aaa"),
+        ("u", UNMANAGED["pane"]),
+        ROOT,
+    ]
 
 
 def test_open_it_is_three_rows_with_a_hint_and_its_options_hang_from_it():

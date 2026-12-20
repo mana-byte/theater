@@ -106,9 +106,14 @@ def _walk(
             first_root = False
         # cont_prefix for row 3 is the rail/gap children inherit — already child_prefix.
         cont_prefix = child_prefix
-        kind = {"separator": "s", "spawn": "n", "menu_root": "g", "menu": "m", "info": "i"}.get(
-            str(node.get("kind")), "p"
-        )
+        kind = {
+            "separator": "s",
+            "spawn": "n",
+            "menu_root": "g",
+            "menu": "m",
+            "info": "i",
+            "program": "u",
+        }.get(str(node.get("kind")), "p")
         key: Key = (kind, node.get("id", ""))
         rows.append((prefix + branch, node, key, cont_prefix, first_root))
         rows += _walk(node.get("children") or [], child_prefix, depth + 1)
@@ -151,6 +156,35 @@ def _labelled(
     )
 
 
+def _program_leaves(unmanaged: list[dict]) -> list[RenderNode]:
+    """Program panes as ordinary root leaves of the same tree, just before the menu.
+
+    The pane id is plumbing, never shown: a row is named by its alias, its detected
+    harness, or its command. ``kind="program"`` lets the renderer give these leaves
+    their own look ($ prompt glyph, secondary colour) so they stand out from agents.
+    """
+    leaves: list[RenderNode] = []
+    for u in unmanaged:
+        leaf: RawRenderNode = {
+            "kind": "program",
+            "id": u.get("pane", "????????"),
+            "tier": "external",
+            "harness": u.get("harness") or u.get("command", "?"),
+            "icon": u.get("icon"),
+            "name": u.get("name") or u.get("harness") or u.get("command") or "?",
+            "status": "idle",
+            "cwd": u.get("cwd"),
+            "tmux_pane": u.get("pane"),
+            "addressable": False,
+            "children": [],
+        }
+        glyph = u.get("glyph")
+        if isinstance(glyph, str) and glyph:
+            leaf["glyph"] = glyph
+        leaves.append(leaf)
+    return leaves
+
+
 def render_tree(
     tree: list[TreeNode] | list[dict],
     unmanaged: list[dict] | None = None,
@@ -161,37 +195,16 @@ def render_tree(
     """Produce (label, data, key, prefix, cont_prefix) 5-tuples for the Tree widget.
 
     Keys are stable reconcile ids; prefixes are carried so spinner ticks re-render
-    leaves without re-walking the tree.
+    leaves without re-walking the tree. Program panes are root leaves of the same
+    tree as the agents; the options menu stays the last root.
     """
     # Raw renderer callers retain their dictionaries and missing-field fallbacks.
     nodes = cast(Sequence[RenderNode], tree)
+    if unmanaged:
+        nodes = [*nodes, *_program_leaves(unmanaged)]
     if menu is not None:  # the options menu is one more root, last
         nodes = [*nodes, menu]
     lines = [_labelled(row, cwd_segments=cwd_segments) for row in _walk(nodes, is_first_root=True)]
-    if unmanaged:
-        lines.append(
-            (
-                Content.assemble(("── unmanaged ──", "$text dim italic")),
-                {},
-                ("sep", "unmanaged"),
-                "",
-                "",
-            )
-        )
-        for u in unmanaged:
-            fake_node: RawRenderNode = {
-                "id": u.get("pane", "????????"),
-                "tier": "external",
-                "harness": u.get("harness", u.get("command", "?")),
-                "icon": u.get("icon"),
-                "status": "idle",
-                "cwd": u.get("cwd"),
-                "tmux_pane": u.get("pane"),
-                "addressable": False,
-                "children": [],
-            }
-            key: Key = ("u", u.get("pane", ""))
-            lines.append((node_label(fake_node, cwd_segments=cwd_segments), fake_node, key, "", ""))
     return TreeLines(lines)
 
 

@@ -94,15 +94,8 @@ class TrajectoryActions(_AppBase):
 
     def _trajectory_request(self, mode: str) -> Callable[[], Awaitable[None]] | None:
         participant_id = self._selected_id()
-        if participant_id is None and self._separator_selected():
-            return None
         if participant_id is None:
-            self.notify(
-                "adopt this pane before opening its trajectory"
-                if self._selected_unmanaged_pane() is not None
-                else "nothing to inspect",
-                severity="warning",
-            )
+            # A separator, a program pane, or an empty selection has no trajectory: stay silent.
             return None
         return partial(self._show_selected_trajectory, participant_id, mode)
 
@@ -162,8 +155,6 @@ class TrajectoryActions(_AppBase):
             await self.presentation.copy_text(text)
         except Exception as exc:
             self.notify(f"copy failed: {exc}", severity="error")
-        else:
-            self.notify("copied")
 
     def _trajectory_origin(self) -> tuple[str, str] | None:
         view = self._trajectory_view()

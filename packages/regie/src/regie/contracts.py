@@ -2,10 +2,24 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
+
+
+@dataclass(frozen=True, slots=True)
+class ProgramSpec:
+    """One user-configured program: listed in the options menu, launched locally.
+
+    Régie-local only — never daemon state, never a control identity. ``glyph`` is
+    one cell wide so program rows keep the tree's glyph column aligned.
+    """
+
+    name: str
+    argv: tuple[str, ...]
+    glyph: str = "$"
+    cwd: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,6 +51,8 @@ class RegieSettings:
     dashboard_tip_hold_seconds: float = 6.0
     dashboard_tip_char_interval: float = 0.04
     trajectory_page_size: int = 30
+    #: Configured programs, listed in the options menu and matched to running panes.
+    programs: tuple[ProgramSpec, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -138,6 +154,10 @@ class PresentationOperations(Protocol):
         self, *, harness_commands: Mapping[str, tuple[str, ...]]
     ) -> tuple[UnmanagedPane, ...]: ...
 
+    async def run_program(self, argv: Sequence[str], *, cwd: str) -> str: ...
+
+    async def kill_program_pane(self, pane_id: str) -> None: ...
+
 
 class BridgeRuntime(Protocol):
     """Persistent provider lifecycle implemented by ``regie.bridge.TmuxBridge``."""
@@ -157,6 +177,7 @@ __all__ = [
     "LocalPresentationTarget",
     "PresentationOperations",
     "PresentationTarget",
+    "ProgramSpec",
     "RegieSettings",
     "StageTarget",
     "UnmanagedPane",

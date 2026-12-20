@@ -142,7 +142,7 @@ async def test_stage_recovers_missing_route_or_provider_from_snapshot(monkeypatc
 
 
 @pytest.mark.asyncio
-async def test_focused_trajectory_without_a_selection_warns() -> None:
+async def test_focused_trajectory_without_a_selection_is_silent() -> None:
     app, _client, _presentation = build_app()
     state = cast(FakeState, app._state)
     state.projection = replace(state.projection, participants=MappingProxyType({}))
@@ -153,7 +153,7 @@ async def test_focused_trajectory_without_a_selection_warns() -> None:
         await pilot.pause()
         await app.action_stage_and_focus_trajectory()
 
-    assert messages == ["nothing to inspect"]
+    assert messages == []
 
 
 @pytest.mark.asyncio
@@ -271,7 +271,7 @@ async def test_unmanaged_selection_can_stage_but_never_becomes_a_control_target(
         await app.action_stage()
         assert [target.terminal_id for target in presentation.staged] == ["%9"]
         app.action_kill()
-        await pilot.pause()
+        await wait_until(pilot, lambda: presentation.killed_programs == ["%9"])
 
     assert client.participants.terminated == []
 

@@ -10,6 +10,7 @@ from regie.contracts import LocalPresentationTarget, PresentationTarget
 from regie.tmux.bootstrap import REGIE_PANE_OPTION, REGIE_WINDOW_OPTION
 from regie.tmux.command import TmuxError
 from regie.tmux.discovery import ProcessSnapshot
+from regie.tmux.focus_policy import PresenceEvidence
 from regie.tmux.identity import PaneSnapshot
 from regie.tmux.presentation import TmuxPresentation
 from regie.tmux.session import REGIE_LAUNCH_SESSION_OPTION
@@ -216,7 +217,7 @@ async def test_target_window_rejects_wrong_server_identity(monkeypatch) -> None:
         await TmuxPresentation(expected_server_identity="server-b").target_window()
 
 
-async def test_unmanaged_discovery_excludes_shells_self_dead_and_any_provider_identity(
+async def test_unmanaged_discovery_lists_every_unmarked_pane_and_keeps_harness_labels(
     monkeypatch,
 ) -> None:
     monkeypatch.setenv("TMUX_PANE", "%99")
@@ -262,11 +263,13 @@ async def test_unmanaged_discovery_excludes_shells_self_dead_and_any_provider_id
         harness_commands={"opencode": ("opencode", ".opencode-wrapped")}
     )
 
-    assert len(rows) == 1
-    assert rows[0].pane_id == "%8"
+    # Self, dead and provider-marked panes stay out; every other unmarked pane is a program row.
+    assert [row.pane_id for row in rows] == ["%8", "%12"]
     assert rows[0].command == "zsh"
     assert rows[0].cwd == "/workspace/project"
     assert rows[0].harness == "opencode"
+    assert rows[1].command == "zsh"
+    assert rows[1].harness is None
 
 
 async def test_unmanaged_stage_is_fenced_to_the_discovered_server_and_pane_process(
@@ -325,11 +328,135 @@ async def test_unmanaged_stage_is_fenced_to_the_discovered_server_and_pane_proce
     await presentation.stage_terminal(target, target_window="@9")
     assert commands == [("join-pane", "-d", "-h", "-s", "%8", "-t", "@9")]
 
-    assert await presentation.unmanaged_panes(harness_commands={}) == ()
+    rows = await presentation.unmanaged_panes(harness_commands={})
+    assert [row.pane_id for row in rows] == ["%8"]
+    assert rows[0].harness is None
     pane_reused = True
     with pytest.raises(TmuxError, match="no longer matches"):
         await presentation.focus_terminal(target)
     assert len(commands) == 1
+
+
+def _unmarked(pane: PaneSnapshot, **changes: object) -> PaneSnapshot:
+    return replace(
+        pane,
+        provider_id=None,
+        terminal_incarnation=None,
+        occupant_id=None,
+        occupant_digest=None,
+        occupant_pane_pid=None,
+        launch_id=None,
+        launch_executable=None,
+        **changes,
+    )
+
+
+async def test_run_program_launches_a_detached_window_in_regies_own_session(monkeypatch) -> None:
+    monkeypatch.setenv("TMUX_PANE", "%99")
+    commands: list[tuple[str, ...]] = []
+
+    async def snapshot(pane_id: str, *after: str):
+        return _snapshot(pane_id=pane_id, window_id="@9") if pane_id == "%99" else None
+
+    async def run(*args: str, **_kwargs):
+        commands.append(args)
+        return "%42" if args[0] == "new-window" else ""
+
+    monkeypatch.setattr("regie.tmux.presentation.pane_snapshot", snapshot)
+    monkeypatch.setattr("regie.tmux.presentation.run", run)
+    _patch_regie_session(monkeypatch, snapshot)
+    presentation = TmuxPresentation(expected_server_identity="server-a")
+
+    pane_id = await presentation.run_program(("nvim", "main.py"), cwd="/workspace/project")
+
+    assert pane_id == "%42"
+    assert commands == [
+        (
+            "new-window",
+            "-d",
+            "-P",
+            "-F",
+            "#{pane_id}",
+            "-t",
+            "$2:",
+            "-c",
+            "/workspace/project",
+            "--",
+            "nvim",
+            "main.py",
+        )
+    ]
+
+
+@pytest.mark.parametrize(
+    ("argv", "cwd"),
+    [
+        ((), "/workspace"),
+        (("",), "/workspace"),
+        (("nvim", "a\rb"), "/workspace"),
+        (("nvim",), "/work\x00space"),
+    ],
+)
+async def test_run_program_rejects_invalid_input_before_touching_tmux(
+    monkeypatch, argv: tuple[str, ...], cwd: str
+) -> None:
+    presentation = TmuxPresentation(expected_server_identity="server-a")
+    with pytest.raises(TmuxError):
+        await presentation.run_program(argv, cwd=cwd)
+
+
+async def test_kill_program_pane_gates_on_presence_and_unstages_before_killing(
+    monkeypatch,
+) -> None:
+    monkeypatch.setenv("TMUX_PANE", "%99")
+    current = _unmarked(_snapshot(pane_id="%99", window_id="@9"))
+    program = _unmarked(current, pane_id="%8", pane_pid=80, executable="nvim")
+    commands: list[tuple[str, ...]] = []
+    presence = "present"
+
+    async def snapshot(pane_id: str, *after: str):
+        if after:
+            commands.append(after)
+        if pane_id == "%99":
+            return current
+        if pane_id == "%8":
+            return program
+        return None
+
+    async def inventory() -> tuple[PaneSnapshot, ...]:
+        return current, program
+
+    async def run(*args: str, **_kwargs):
+        commands.append(args)
+        return ""
+
+    async def fake_presence(expected: PaneSnapshot, *, requested_at: float | None = None):
+        del expected, requested_at
+        reason = "focused_viewer" if presence == "present" else "no_input_capable_viewer"
+        return PresenceEvidence(presence, reason, None)
+
+    monkeypatch.setattr("regie.tmux.presentation.pane_snapshot", snapshot)
+    monkeypatch.setattr("regie.tmux.presentation.pane_inventory", inventory)
+    monkeypatch.setattr("regie.tmux.presentation.run", run)
+    monkeypatch.setattr("regie.tmux.presentation.observe_presence", fake_presence)
+    _patch_regie_session(monkeypatch, snapshot)
+    presentation = TmuxPresentation(expected_server_identity="server-a")
+    await presentation.unmanaged_panes(harness_commands={})
+
+    with pytest.raises(TmuxError, match="human presence is present"):
+        await presentation.kill_program_pane("%8")
+    assert commands == []
+
+    presence = "absent"
+    await presentation.stage_terminal(LocalPresentationTarget("%8"), target_window="@9")
+    commands.clear()
+    await presentation.kill_program_pane("%8")
+
+    # The staged pane is broken out first, then killed; the fence is dropped.
+    assert commands[0][:2] == ("break-pane", "-d")
+    assert commands[-1] == ("kill-pane", "-t", "%8")
+    with pytest.raises(TmuxError, match="not in Régie's current unmanaged snapshot"):
+        await presentation.kill_program_pane("%8")
 
 
 async def test_session_presentation_restores_options_binding_and_sidebar(monkeypatch) -> None:

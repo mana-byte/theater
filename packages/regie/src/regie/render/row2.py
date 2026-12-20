@@ -59,6 +59,10 @@ def status_glyph(
     status = node.get("status", "?")
     if (mark := row_mark(node)) is not None and mark.replaces_status:
         return mark.glyph, mark.style
+    if node.get("kind") == "program":
+        # A local program pane, not a theater agent: its configured glyph (default $).
+        glyph = node.get("glyph")
+        return (glyph if isinstance(glyph, str) and glyph else "$"), "$secondary"
     if waiting is not None and status in ("working", "idle"):
         return WAITING_FRAMES[frame // WAITING_STEP_FRAMES % len(WAITING_FRAMES)], waiting
     if status == "working":
@@ -103,8 +107,12 @@ def shown_name(node: RenderNode | dict) -> str:
 
 def harness_shown(node: RenderNode | dict, *, focused: bool) -> bool:
     """Whether row 2 spells out the harness: on the focused row, and wherever the row has no
-    name of its own (its id says little, the harness a lot)."""
-    return focused or not cast(RawRenderNode, node).get("name")
+    name of its own (its id says little, the harness a lot). Program rows never do: their
+    command already is their name."""
+    view = cast(RawRenderNode, node)
+    if view.get("kind") == "program":
+        return False
+    return focused or not view.get("name")
 
 
 def row2_lead(

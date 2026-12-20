@@ -34,12 +34,9 @@ class TranscriptRecovery(_AppBase):
             ) as exc:
                 self.notify(f"transcript candidates unavailable: {exc}", severity="warning")
                 return ()
-        candidates = tuple(
+        return tuple(
             candidate for candidate in page.value.items if candidate.rejection_reason is None
         )
-        if not candidates:
-            self.notify("no bindable transcript candidates were found", severity="warning")
-        return candidates
 
     def select_transcript_candidate(
         self,
@@ -86,7 +83,6 @@ class TranscriptRecovery(_AppBase):
     async def _bind_transcript_candidate(self, participant_id: str, location: str) -> None:
         record = await self._transcript_bindings.bind(participant_id, location, prior_owner_id=None)
         if record.state is TranscriptBindState.PENDING:
-            self.notify("transcript bind is already in progress", severity="information")
             return
         if record.state is TranscriptBindState.UNCERTAIN:
             self.notify(
@@ -97,7 +93,6 @@ class TranscriptRecovery(_AppBase):
         if record.state is TranscriptBindState.REFUSED:
             self.notify(f"transcript bind refused: {record.detail}", severity="error")
             return
-        self.notify("transcript identity recovered", severity="information")
         attempt = await attempt_snapshot(self._state)
         if isinstance(attempt, Exception):
             self._show_state_error(attempt)

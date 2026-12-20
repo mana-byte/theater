@@ -405,6 +405,6 @@ def test_send_path_to_oneself_is_not_a_route():
 
 
 def test_send_path_ignores_unmanaged_panes():
-    """Unmanaged rows are one row tall and have no rails; they are not endpoints."""
+    """Program rows are root leaves of the same tree, but never send endpoints."""
     lines = render_tree([_agent("aaa")], unmanaged=[UNMANAGED])
     assert send_path(lines, "aaa", UNMANAGED["pane"]) is None

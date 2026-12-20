@@ -7,6 +7,7 @@ from regie.controllers.actions import ActionRecord
 from regie.controllers.controls import format_controls_report
 from regie.controllers.staging import StageOutcome
 from regie.resume import ResumeCandidate
+from regie.tmux.command import TmuxError
 from regie.ui_constants import REGIE_CONTROLS_REPORT_TIMEOUT_SECONDS
 from regie.widgets import ParticipantTree
 from regie.widgets.command_bar import CommandBar
@@ -50,7 +51,6 @@ class ControlActions(_AppBase):
     ) -> None:
         participant_id = self._selected_id()
         if participant_id is None:
-            self.notify("no participant selected", severity="warning")
             return
         participant = self._state.projection and self._state.projection.participants.get(
             participant_id
@@ -71,7 +71,6 @@ class ControlActions(_AppBase):
     def action_interrupt_session(self) -> None:
         participant_id = self._selected_id()
         if participant_id is None:
-            self.notify("no participant selected", severity="warning")
             return
         self._start_action(self.submit_interrupt(participant_id))
 
@@ -107,14 +106,26 @@ class ControlActions(_AppBase):
             return
         participant_id = self._selected_id()
         if participant_id is None:
-            message = (
-                "adopt this pane before terminating it"
-                if self._selected_unmanaged_pane() is not None
-                else "nothing to terminate"
-            )
-            self.notify(message, severity="warning")
+            pane_id = self._selected_unmanaged_pane()
+            if pane_id is not None:
+                self.run_worker(self._kill_program(pane_id), exclusive=False)
+                return
             return
         self._start_action(self.submit_termination(participant_id))
+
+    async def _kill_program(self, pane_id: str) -> None:
+        """Kill a program row locally; the presentation layer gates on fresh absence."""
+        try:
+            await self.presentation.kill_program_pane(pane_id)
+        except TmuxError as exc:
+            self.notify(str(exc), severity="warning")
+            return
+        self._program_aliases.pop(pane_id, None)
+        projection = self._state.projection
+        if projection is not None and self._view_active:
+            await self._refresh_unmanaged(projection, force=True)
+            if (current := self._state.projection) is not None:
+                self._show_projection(current)
 
     async def submit_send(self, participant_id: str, prompt: str) -> ActionRecord:
         if refusal := self._control_refusal(participant_id, "send"):

@@ -113,8 +113,12 @@ def _id_style(node: RawRenderNode) -> str:
     """A dim-italic id means the participant cannot be sent to.
 
     Replaces the old ``*`` reach mark: zero columns, and a greyed row reads right
-    even to someone who does not know the convention.
+    even to someone who does not know the convention. Program rows invert the
+    convention on purpose: they are not agents, so they get the secondary colour
+    instead of the greyed-out look, and stand out as their own kind of leaf.
     """
+    if node.get("kind") == "program":
+        return "$secondary"
     return "$text dim italic" if not node.get("addressable", True) else ""
 
 
@@ -234,7 +238,11 @@ def node_label(
     from regie.render.layout import shorten_path
 
     view = cast(RawRenderNode, node)
-    layout = layout or row2_layout(view, prefix, frame=frame)
+    # Program rows never spell out a separate harness text: their command is their name.
+    # Agent rows keep the static default; the leaf widget re-renders focus-aware anyway.
+    layout = layout or row2_layout(
+        view, prefix, frame=frame, show_harness=view.get("kind") != "program"
+    )
     width, reveal = layout.width, layout.reveal
     sid = layout.name_text
     id_style = _id_style(view)
