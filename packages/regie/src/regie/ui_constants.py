@@ -297,7 +297,7 @@ REGIE_DASHBOARD_TIPS: tuple[tuple[str | tuple[str, str], ...], ...] = (
         ("]/[", _T),
         (" jump to the next or previous agent that needs you", _D),
     ),
-    (("Tree · ", _C), ("Enter", _T), (" stages or unstages the selected agent", _D)),
+    (("Tree · ", _C), ("Enter", _T), (" stages or unstages the selected agent or program", _D)),
     (
         ("Tree · ", _C),
         ("h", _T),
@@ -322,7 +322,7 @@ REGIE_DASHBOARD_TIPS: tuple[tuple[str | tuple[str, str], ...], ...] = (
         ("<prefix> h", _T),
         (" returns from an agent pane or trajectory", _D),
     ),
-    (("Tree · ", _C), ("x", _T), (" kills the selected managed session", _D)),
+    (("Tree · ", _C), ("x", _T), (" kills the selected session or program pane", _D)),
     (
         ("Régie · ", _C),
         ("q", _T),
@@ -401,6 +401,11 @@ REGIE_DASHBOARD_TIPS: tuple[tuple[str | tuple[str, str], ...], ...] = (
         (" closes it", _D),
     ),
     (("Options · ", _C), ("Spawn", _T), (" starts any available harness", _D)),
+    (
+        ("Options · ", _C),
+        ("Programs", _T),
+        (" lists configured programs, or type one", _D),
+    ),
     (("Options · ", _C), ("Resume", _T), (" revives a compatible dead session", _D)),
     (("Options · ", _C), ("/", _T), (" filters the menu and what it lists", _D)),
     (("Options · ", _C), ("Show/Hide bus panel", _T), (" toggles coordination traffic", _D)),

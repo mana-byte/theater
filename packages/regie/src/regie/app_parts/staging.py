@@ -89,9 +89,7 @@ class StagingActions(_AppBase):
             result: StageResult | None
             if participant_id is None:
                 if unmanaged is None:
-                    # A separator has nothing to stage, and saying so is noise.
-                    if not self._separator_selected():
-                        self.notify("nothing to stage", severity="warning")
+                    # A separator or an empty selection has nothing to stage: stay silent.
                     return
                 result = await self._staging.stage_unmanaged(unmanaged)
             else:
@@ -104,8 +102,6 @@ class StagingActions(_AppBase):
             return
         if result.outcome is StageOutcome.FOCUSED:
             self._set_status("staged terminal focused")
-        else:
-            self.notify(result.reason or "no terminal is staged", severity="warning")
 
     def _target_is_staged(self, participant_id: str | None, pane_id: str | None) -> bool:
         projection = self._state.projection

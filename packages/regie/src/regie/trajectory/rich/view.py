@@ -52,7 +52,6 @@ from regie.trajectory.ui_constants import (
     TIMELINE_ZOOM_STEP,
     TRAJECTORY_DETAIL_SETTLE_SECONDS,
     TRAJECTORY_DETAIL_SYNC_SECONDS,
-    TRAJECTORY_EXPORT_EMPTY_MESSAGE,
     TRAJECTORY_HEADER_HEIGHT,
     TRAJECTORY_SEARCH_DEBOUNCE_SECONDS,
 )
@@ -447,7 +446,6 @@ class TrajectoryView(Vertical):
             else tuple(self.state.record_list)
         )
         if not records:
-            self.notify(TRAJECTORY_EXPORT_EMPTY_MESSAGE, severity="warning")
             return
         try:
             result = await asyncio.to_thread(

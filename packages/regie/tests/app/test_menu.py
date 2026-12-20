@@ -526,6 +526,7 @@ async def test_an_option_shows_the_key_that_does_the_same_read_from_the_bindings
         shortcuts = {item.id: item.shortcut for item in app._menu_items()}
         assert shortcuts == {
             "spawn": "o",
+            "programs": "p",
             "resume": None,
             "transcript": None,
             "separator": "-",

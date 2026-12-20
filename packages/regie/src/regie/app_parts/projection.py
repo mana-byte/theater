@@ -9,7 +9,7 @@ from textual.containers import Vertical
 from textual.timer import Timer
 
 from regie.app_parts._shared import _AppBase, logger
-from regie.contracts import LocalPresentationTarget, PresentationTarget
+from regie.contracts import LocalPresentationTarget, PresentationTarget, ProgramSpec
 from regie.controllers.surface import SurfaceMode
 from regie.dashboard import WelcomeDashboard
 from regie.latency import startup_milestone
@@ -63,6 +63,14 @@ async def attempt_catch_up(state: StateController, *, phase: AbstractContextMana
     """Best-effort incremental sync; a read error only makes the caller refetch a snapshot."""
     with suppress(*_STATE_READ_ERRORS), phase:
         await state.catch_up()
+
+
+def _program_specs_by_command(programs: tuple[ProgramSpec, ...]) -> dict[str, ProgramSpec]:
+    """Map command basename → configured spec; the first configured match wins."""
+    specs: dict[str, ProgramSpec] = {}
+    for spec in programs:
+        specs.setdefault(spec.argv[0].rsplit("/", 1)[-1], spec)
+    return specs
 
 
 def holds_routed(projection: StateProjection | None, participant_id: str) -> bool:
@@ -183,6 +191,12 @@ class ProjectionSync(_AppBase):
         if await self._load_catalog():
             self._state.acknowledge_catalogs(generation)
 
+    def _program_alias_key(self, pane_id: str) -> str | None:
+        """The alias key for a program pane still present in the last discovery snapshot."""
+        if any(pane.pane_id == pane_id for pane in self._unmanaged or ()):
+            return pane_id
+        return None
+
     def _show_projection(self, projection: StateProjection) -> None:
         if not self._view_active:
             return
@@ -210,11 +224,21 @@ class ProjectionSync(_AppBase):
         }
         if isinstance(staged, PresentationTarget):
             managed.add(staged.terminal_id)
-        unmanaged = [
-            {**pane.to_tree_row(), "icon": harness_icons.get(pane.harness or "")}
-            for pane in self._unmanaged or ()
-            if pane.pane_id not in managed
-        ]
+        specs = _program_specs_by_command(self.settings.programs)
+        unmanaged = []
+        for pane in self._unmanaged or ():
+            if pane.pane_id in managed:
+                continue
+            spec = specs.get(pane.command.rsplit("/", 1)[-1])
+            unmanaged.append(
+                {
+                    **pane.to_tree_row(),
+                    "icon": harness_icons.get(pane.harness or ""),
+                    "name": self._program_aliases.get(pane.pane_id)
+                    or (spec.name if spec is not None else None),
+                    "glyph": spec.glyph if spec is not None else None,
+                }
+            )
         marks = row_marks(
             projection.operations.values(),
             projection.participants,

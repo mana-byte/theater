@@ -139,6 +139,10 @@ class TmuxPresentationSession:
             raise TmuxError("the requested staging window is no longer Régie's current window")
         return regie.window_id
 
+    async def require_session(self) -> str:
+        """Return the local Régie session only under the pinned server identity."""
+        return (await self._require_current()).session_id
+
     async def resize(self, *, width: int) -> None:
         if type(width) is not int or width <= 0:
             raise ValueError("pane width must be a positive integer")

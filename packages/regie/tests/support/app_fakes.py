@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import time
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from types import MappingProxyType, SimpleNamespace
 from typing import cast
 
 from regie.app import RegieApp
-from regie.contracts import PresentationTarget, RegieSettings, UnmanagedPane
+from regie.contracts import PresentationTarget, ProgramSpec, RegieSettings, UnmanagedPane
 from regie.state import StateController
+from regie.tmux.command import TmuxError
 
 from theater.frontend import (
     AcceptedOperation,
@@ -500,6 +501,9 @@ class FakePresentation:
         self.unmanaged: tuple[UnmanagedPane, ...] = ()
         self.copied: list[str] = []
         self.terminals_exist = True
+        self.programs: list[tuple[tuple[str, ...], str]] = []
+        self.killed_programs: list[str] = []
+        self.program_error: str | None = None
 
     async def open(self) -> None:
         return None
@@ -551,6 +555,17 @@ class FakePresentation:
         assert "codex" in harness_commands
         return self.unmanaged
 
+    async def run_program(self, argv: Sequence[str], *, cwd: str) -> str:
+        if self.program_error is not None:
+            raise TmuxError(self.program_error)
+        self.programs.append((tuple(argv), cwd))
+        return "%42"
+
+    async def kill_program_pane(self, pane_id: str) -> None:
+        if self.program_error is not None:
+            raise TmuxError(self.program_error)
+        self.killed_programs.append(pane_id)
+
 
 def accepted(participant_id: str) -> object:
     return SimpleNamespace(
@@ -568,6 +583,7 @@ def build_app(
     tree_layout_path: Path | None = None,
     projection: StateProjection | None = None,
     reduce_motion: bool = False,
+    programs: tuple[ProgramSpec, ...] = (),
 ) -> tuple[RegieApp, FakeClient, FakePresentation]:
     """Most UI tests exercise the footer, so they opt into showing it."""
     client = FakeClient()
@@ -580,6 +596,7 @@ def build_app(
             startup_reveal=False,
             usage_visible=usage_visible,
             reduce_motion=reduce_motion,
+            programs=programs,
         ),
         presentation=presentation,
         tree_layout_path=tree_layout_path,

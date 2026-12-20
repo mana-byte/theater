@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 from regie.config import SettingsError, load_settings
+from regie.contracts import ProgramSpec
 from regie.migration import migrate_flat_layout
 from regie.paths import RegiePaths
 
@@ -87,3 +88,50 @@ def test_a_flat_home_moves_into_var_once_and_leaves_theaters_logs(tmp_path: Path
     assert sorted(p.name for p in old.iterdir()) == ["config.toml", "var"]
     assert sorted(p.name for p in theater_logs.iterdir()) == ["daemon"]
     assert not migrate_flat_layout(paths, tmp_path / "daemon.sock")  # once only
+
+
+def test_the_shipped_example_config_loads() -> None:
+    settings = load_settings(EXAMPLE)
+    assert settings.programs == ()  # the example documents programs in comments only
+
+
+def test_programs_are_parsed_with_defaults(tmp_path: Path) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(
+        """
+[regie]
+[[regie.programs]]
+name = "editor"
+argv = ["nvim"]
+glyph = "✎"
+cwd = "~/proj"
+
+[[regie.programs]]
+argv = ["k9s", "--namespace", "dev"]
+"""
+    )
+
+    settings = load_settings(path)
+
+    assert settings.programs == (
+        ProgramSpec(name="editor", argv=("nvim",), glyph="✎", cwd="~/proj"),
+        ProgramSpec(name="k9s", argv=("k9s", "--namespace", "dev"), glyph="$"),
+    )
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '[[regie.programs]]\nname = "x"\n',  # missing argv
+        "[[regie.programs]]\nargv = []\n",  # empty argv
+        '[[regie.programs]]\nargv = ["nvim"]\nglyph = "ab"\n',  # two cells
+        '[[regie.programs]]\nargv = ["nvim"]\nunknown = 1\n',  # unknown key
+        '[[regie.programs]]\nargv=["nvim"]\n[[regie.programs]]\nargv=["nvim"]\n',  # dupe name
+        '[[regie.programs]]\nargv = ["nvim"]\ncwd = ""\n',  # empty cwd
+    ],
+)
+def test_invalid_programs_are_rejected(tmp_path: Path, body: str) -> None:
+    path = tmp_path / "config.toml"
+    path.write_text(f"[regie]\n{body}")
+    with pytest.raises(SettingsError):
+        load_settings(path)

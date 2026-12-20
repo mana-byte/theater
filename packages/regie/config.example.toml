@@ -50,3 +50,21 @@ dashboard_tip_char_interval = 0.04
 
 # Maximum records shown by the local trajectory presentation page.
 trajectory_page_size = 30
+
+# Programs you can launch from the options menu (Options → Programs), next to the
+# agents. Each is a local tmux window — Régie-local only, never daemon state.
+# The manual "Run manually" leaf at the bottom of that list still takes any command.
+#
+# [[regie.programs]]
+# name = "nvim"                  # list label and row name; defaults to argv[0]
+# argv = ["nvim"]                # required; run without a shell
+# glyph = "✎"                   # optional, exactly one cell wide; default "$"
+# cwd = "~/projects"             # optional; default is Régie's launch directory
+#
+# [[regie.programs]]
+# name = "k9s"
+# argv = ["k9s", "--namespace", "dev"]
+# glyph = "☸"
+#
+# A running pane whose command matches a configured argv[0] shows that program's
+# glyph and name on its tree row; unmatched panes keep the default "$" mark.

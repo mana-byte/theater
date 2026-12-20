@@ -102,6 +102,7 @@ TOOLTIP_DELAY = TRAJECTORY_TOOLTIP_DELAY_MS / 1000
 TRAJECTORY_EXPORT_SUBDIR = "trajectory-exports"
 TRAJECTORY_EXPORT_PAYLOAD_MAX_CHARS = 16_000
 TRAJECTORY_EXPORT_TRUNCATION_MARKER = "… [truncated: {count} characters omitted]"
+#: Raised by the export writer when there is nothing to write; not a UI notification.
 TRAJECTORY_EXPORT_EMPTY_MESSAGE = "nothing to export"
 
 

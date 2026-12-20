@@ -264,25 +264,32 @@ def test_first_root_row1_is_blank_later_roots_carry_rail():
     assert label_rows(lines[1][0])[0] == "│   "  # later root
 
 
-def test_unmanaged_panes_append_after_separator():
+def test_program_panes_are_root_leaves_of_the_same_tree():
     lines = render_tree([PARENT], unmanaged=[UNMANAGED])
-    assert len(lines) == 3  # parent + separator + unmanaged
-    assert "unmanaged" in str(lines[1][0])
-    assert "%9" in str(lines[2][0])
-
-
-def test_unmanaged_uses_command_as_harness():
-    lines = render_tree([], unmanaged=[UNMANAGED])
-    assert len(lines) == 2  # separator + pane
-    assert "vibe" in str(lines[1][0])
-
-
-def test_unmanaged_node_falls_back_to_pane_id_when_there_is_no_name():
-    """Unmanaged panes are not participants; they have no name, so the
-    slot shows the short id (which is the pane id) rather than nothing."""
-    lines = render_tree([], unmanaged=[UNMANAGED])
+    assert [key for _, _, key, _, _ in lines] == [("p", PARENT["id"]), ("u", UNMANAGED["pane"])]
     rows = label_rows(lines[1][0])
-    assert UNMANAGED["pane"] in rows[1]
+    assert rows[1].startswith("└── ")  # a root leaf, railed like any agent root
+    assert "$" in rows[1]  # the shell-prompt program mark, not an agent status glyph
+
+
+def test_program_leaf_is_named_by_its_command_never_its_pane_id():
+    lines = render_tree([], unmanaged=[UNMANAGED])
+    assert len(lines) == 1
+    rows = label_rows(lines[0][0])
+    assert "vibe" in rows[1]
+    assert UNMANAGED["pane"] not in str(lines[0][0])
+
+
+def test_program_leaf_renders_its_configured_glyph():
+    lines = render_tree([], unmanaged=[{**UNMANAGED, "glyph": "✎"}])
+    assert "✎" in label_rows(lines[0][0])[1]
+
+
+def test_program_leaf_prefers_its_alias_over_the_command():
+    lines = render_tree([], unmanaged=[{**UNMANAGED, "name": "editor"}])
+    rows = label_rows(lines[0][0])
+    assert "editor" in rows[1]
+    assert UNMANAGED["pane"] not in str(lines[0][0])
 
 
 def test_selected_participant_returns_the_node():
@@ -297,7 +304,7 @@ def test_selected_participant_returns_the_node():
 
 def test_selected_participant_on_separator_returns_none():
     lines = render_tree([PARENT], unmanaged=[UNMANAGED])
-    # Index 1 is the separator
+    # Index 1 is a program leaf, not a participant
     assert selected_participant(lines, 1) is None
 
 

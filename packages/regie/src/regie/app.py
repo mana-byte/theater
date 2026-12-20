@@ -160,6 +160,7 @@ class RegieApp(
         Binding("i", "interrupt_session", "interrupt", show=False),
         Binding("f", "queue_followup", "followup", show=False),
         Binding("o", "spawn", "spawn"),
+        Binding("p", "programs", "programs"),
         Binding("r", "rename", "rename", show=False),
         Binding("v", "toggle_bus", "bus", show=False),
         Binding("dollar_sign", "toggle_usage", "usage", show=False),
@@ -247,6 +248,8 @@ class RegieApp(
         self._harnesses: tuple[HarnessCatalogEntry, ...] = ()
         self._unmanaged: tuple[UnmanagedPane, ...] | None = None
         self._unmanaged_polled_at: float | None = None
+        #: Session-local aliases for program rows, keyed by tmux pane id (never daemon state).
+        self._program_aliases: dict[str, str] = {}
         self._bus_visible = settings.bus_visible
         self._usage_visible = settings.usage_visible
         self._last_state_error: tuple[str, str] | None = None

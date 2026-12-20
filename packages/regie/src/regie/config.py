@@ -8,7 +8,9 @@ from dataclasses import fields
 from pathlib import Path
 from typing import Any
 
-from regie.contracts import RegieSettings
+from rich.cells import cell_len
+
+from regie.contracts import ProgramSpec, RegieSettings
 
 _MIN_INTERVAL = 0.01
 _TRAJECTORY_PAGE_MAX = 2_000
@@ -127,8 +129,47 @@ def _validate_tree_ambience(path: Path, dotted: str, value: Any) -> str:
     return str(value)
 
 
+def _validate_programs(path: Path, value: Any) -> tuple[ProgramSpec, ...]:
+    """Parse ``[[regie.programs]]``: named, glyph'd, locally launched programs."""
+    dotted = "regie.programs"
+    if not isinstance(value, list):
+        raise SettingsError(f"{path}: {dotted} must be an array of tables")
+    specs: list[ProgramSpec] = []
+    seen: set[str] = set()
+    for index, item in enumerate(value):
+        where = f"{dotted}[{index}]"
+        if not isinstance(item, dict):
+            raise SettingsError(f"{path}: {where} must be a table")
+        unknown = sorted(set(item).difference({"name", "argv", "glyph", "cwd"}))
+        if unknown:
+            raise SettingsError(f"{path}: unknown {where} setting {unknown[0]!r}")
+        argv = item.get("argv")
+        if (
+            not isinstance(argv, list)
+            or not argv
+            or not all(isinstance(arg, str) and arg for arg in argv)
+        ):
+            raise SettingsError(f"{path}: {where}.argv must be a non-empty list of strings")
+        name = item.get("name", argv[0])
+        if not isinstance(name, str) or not name:
+            raise SettingsError(f"{path}: {where}.name must be a non-empty string")
+        if name in seen:
+            raise SettingsError(f"{path}: duplicate {where} name {name!r}")
+        seen.add(name)
+        glyph = item.get("glyph", "$")
+        if not isinstance(glyph, str) or cell_len(glyph) != 1:
+            raise SettingsError(f"{path}: {where}.glyph must be exactly one cell wide")
+        cwd = item.get("cwd")
+        if cwd is not None and (not isinstance(cwd, str) or not cwd):
+            raise SettingsError(f"{path}: {where}.cwd must be a non-empty string")
+        specs.append(ProgramSpec(name=name, argv=tuple(argv), glyph=glyph, cwd=cwd))
+    return tuple(specs)
+
+
 def _validate(path: Path, name: str, value: Any) -> object:
     dotted = f"regie.{name}"
+    if name == "programs":
+        return _validate_programs(path, value)
     if name in _FLOATS:
         return _validate_float(path, dotted, value)
     if name in _POSITIVE_INTS:
