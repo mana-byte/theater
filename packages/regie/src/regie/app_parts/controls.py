@@ -99,8 +99,8 @@ class ControlActions(_AppBase):
         tree = self.query_one(ParticipantTree)
         if tree.selected_key is not None and tree.selected_key[0] == "s":
             row = tree._key_widgets.get(tree.selected_key)
-            # A folded section goes with its heading: every agent it hides is killed too.
-            # Program panes the section hides are left running: they are not daemon
+            # A folded group goes with its heading: every agent it hides is killed too.
+            # Program panes the group hides are left running: they are not daemon
             # participants, and killing a user's editor with unsaved work is unrecoverable.
             projection = self._state.projection
             participants = projection.participants if projection is not None else {}

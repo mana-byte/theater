@@ -101,6 +101,14 @@ class ParticipantTree(TreeMotion, TreeMenu, VerticalScroll):
         background: $accent 20%;
         text-style: bold;
     }
+    /* The row a menu acts on, while the cursor is inside the menu: a quiet marker,
+       clearly not the cursor itself. */
+    ParticipantTree > AgentLeaf.tree-menu-origin {
+        background: $accent 7%;
+    }
+    ParticipantTree > SeparatorRow.tree-menu-origin {
+        background: $accent 7%;
+    }
     """
 
     def __init__(self, *args, startup_reveal: bool = True, motion: bool = True, **kwargs) -> None:
@@ -461,6 +469,9 @@ class ParticipantTree(TreeMotion, TreeMenu, VerticalScroll):
         return ordered
 
     def _apply_selection(self) -> None:
+        # While the cursor is inside the menu, the row the menu acts on keeps a quiet
+        # marker, so the two selectors never read as one invisible selection.
+        origin = self._menu_return if self._in_menu() else None
         for _, node, key, _, _ in self._lines_data:
             widget = self._key_widgets.get(key)
             if isinstance(widget, SeparatorRow):
@@ -473,6 +484,7 @@ class ParticipantTree(TreeMotion, TreeMenu, VerticalScroll):
                     else None
                 )
                 widget.set_cursor(self._cursor_visible and key == self._selected_key)
+                widget.set_class(key == origin, "tree-menu-origin")
                 continue
             if isinstance(widget, MenuRow):
                 widget.set_cursor(self._cursor_visible and key == self._selected_key)
@@ -494,6 +506,7 @@ class ParticipantTree(TreeMotion, TreeMenu, VerticalScroll):
             widget.set_class(trajectory, "tree-trajectory-staged")
             widget.set_stage_marker("tmux" if staged else "trajectory" if trajectory else None)
             widget.set_cursor(self._cursor_visible and key == self._selected_key)
+            widget.set_class(key == origin, "tree-menu-origin")
         self._apply_branch_highlight()
         self.scroll_to_selection()
         self._sync_mark_seen()

@@ -341,9 +341,9 @@ def heavy_rail(glyph: str, arms: frozenset[Direction]) -> str:
 def section_arms(lines: list[RenderedLine], separator: Key) -> RailArms:
     """The rail arms from a separator's own branch down to every agent it can fold.
 
-    Its section is its later siblings and their descendants, up to its next sibling separator or
-    the spawn row, which folds into nothing.
-    An arm is included only where it leads on to one of them; levels above it never are.
+    Its section is its members and their descendants: the lines nested below it, up to
+    the first row back at its own level or above. An arm is included only where it
+    leads on to one of them; levels above it never are.
     """
     keys = [key for _, _, key, _, _ in lines]
     if separator not in keys:
@@ -352,11 +352,7 @@ def section_arms(lines: list[RenderedLine], separator: Key) -> RailArms:
     levels = [len(prefix) // width - 1 for _, _, _, prefix, _ in lines]
     start, top = keys.index(separator), levels[keys.index(separator)]
     end = next(
-        (
-            row
-            for row in range(start + 1, len(lines))
-            if levels[row] < top or (levels[row] == top and keys[row][0] in {"s", "g"})
-        ),
+        (row for row in range(start + 1, len(lines)) if levels[row] <= top),
         len(lines),
     )
 

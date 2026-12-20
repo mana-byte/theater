@@ -114,8 +114,11 @@ def test_internal_nodes_keep_participant_kind_absent_and_pending_extras() -> Non
 def test_tree_layout_round_trips_order_and_preserves_unknown_ids(tmp_path) -> None:
     path = tmp_path / "tree-layout.json"
     layout = TreeLayout(
-        orders={"": ["missing", "participant-b", "sep:1234abcd", "participant-a"]},
-        separators={"sep:1234abcd": {"name": "Backend"}},
+        orders={
+            "": ["missing", "participant-b", "grp:1234abcd"],
+            "grp:1234abcd": ["participant-a"],
+        },
+        groups={"grp:1234abcd": {"name": "Backend"}},
     )
 
     layout.save(path)
@@ -123,14 +126,69 @@ def test_tree_layout_round_trips_order_and_preserves_unknown_ids(tmp_path) -> No
 
     assert warning is None
     assert loaded.orders == layout.orders
-    assert loaded.ordered(None, ["participant-a", "participant-b", "participant-c"]) == (
+    assert loaded.groups == layout.groups
+    assert loaded.ordered(None, ["participant-b", "participant-c"]) == (
         "participant-b",
-        "sep:1234abcd",
-        "participant-a",
+        "grp:1234abcd",
         "participant-c",
     )
     assert "missing" in loaded.orders[""]
     assert path.stat().st_mode & 0o777 == 0o600
+
+
+def test_a_version_1_layout_migrates_positional_sections_into_groups(tmp_path) -> None:
+    path = tmp_path / "tree-layout.json"
+    path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "orders": {"": ["participant-a", "sep:1234abcd", "participant-b", "participant-c"]},
+                "separators": {"sep:1234abcd": {"name": "Backend", "collapsed": True}},
+                "folded": ["participant-a"],
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    layout, warning = TreeLayout.load(path)
+
+    assert warning is None
+    assert layout.groups == {"sep:1234abcd": {"name": "Backend", "collapsed": True}}
+    assert layout.orders == {
+        "": ["participant-a", "sep:1234abcd"],
+        "sep:1234abcd": ["participant-b", "participant-c"],
+    }
+    assert layout.folded == {"participant-a"}
+
+    layout.save(path)
+    assert json.loads(path.read_text(encoding="utf-8"))["version"] == 2
+
+
+def test_group_mutations_keep_ids_scoped_to_their_container(monkeypatch) -> None:
+    layout = TreeLayout(orders={"parent": ["child-a", "child-b"]})
+    monkeypatch.setattr("regie.tree_layout.secrets.token_hex", lambda _length: "1234abcd")
+
+    group_id = layout.create_group(" Backend ", container_key="parent", above_id="child-b")
+    assert group_id == "grp:1234abcd"
+    assert layout.ordered("parent", ["child-a", "child-b"]) == (
+        "child-a",
+        "grp:1234abcd",
+        "child-b",
+    )
+
+    assert layout.place("child-b", group_id)
+    assert layout.container_of("child-b") == group_id
+    assert layout.ordered("parent", ["child-a"]) == ("child-a", "grp:1234abcd")
+    assert layout.ordered(group_id, [], alive={"child-b"}) == ("child-b",)
+
+    assert layout.rename_group(group_id, "Services")
+    assert layout.groups[group_id]["name"] == "Services"
+    assert layout.move("parent", group_id, -1, ["child-a", group_id], {"child-a", "child-b"})
+    assert layout.ordered("parent", ["child-a"]) == ("grp:1234abcd", "child-a")
+
+    assert layout.delete_group(group_id)
+    assert group_id not in layout.groups and group_id not in layout.orders["parent"]
+    assert layout.container_of("child-b") is None  # the member returns to its default container
 
 
 def test_move_is_bounded_and_changes_only_the_requested_sibling_list() -> None:
@@ -149,33 +207,6 @@ def test_move_is_bounded_and_changes_only_the_requested_sibling_list() -> None:
         "": ["root-a", "root-b"],
         "root-a": ["child-b", "child-a"],
     }
-
-
-def test_separator_mutations_keep_ids_scoped_to_their_sibling_order(monkeypatch) -> None:
-    layout = TreeLayout(orders={"parent": ["child-a", "child-b"]})
-    monkeypatch.setattr("regie.tree_layout.secrets.token_hex", lambda _length: "1234abcd")
-
-    active = {"parent", "child-a", "child-b"}
-    separator_id = layout.insert_separator(
-        "parent", "child-b", " Backend ", ["child-a", "child-b"], active
-    )
-
-    assert separator_id == "sep:1234abcd"
-    assert layout.ordered("parent", ["child-a", "child-b"]) == (
-        "child-a",
-        "sep:1234abcd",
-        "child-b",
-    )
-    assert layout.rename_separator(separator_id, "Services")
-    assert layout.move("parent", separator_id, -1, ["child-a", "child-b"], active)
-    assert layout.ordered("parent", ["child-a", "child-b"]) == (
-        "sep:1234abcd",
-        "child-a",
-        "child-b",
-    )
-    assert layout.delete_separator(separator_id)
-    assert separator_id not in layout.orders["parent"]
-    assert separator_id not in layout.separators
 
 
 def test_corrupt_or_unknown_layout_is_ignored_without_being_overwritten(tmp_path) -> None:
@@ -248,14 +279,14 @@ def test_a_participant_with_nothing_below_it_has_nothing_to_fold() -> None:
     )
 
 
-def test_a_fold_counts_what_a_folded_section_below_it_already_hides() -> None:
+def test_a_fold_counts_what_a_folded_group_below_it_already_hides() -> None:
     layout = TreeLayout(
-        orders={"root": ["sep:1234abcd", "a", "b"]},
-        separators={"sep:1234abcd": {"name": "Later", "collapsed": True}},
+        orders={"root": ["grp:1234abcd"], "grp:1234abcd": ["a", "b"]},
+        groups={"grp:1234abcd": {"name": "Later", "collapsed": True}},
         folded={"root"},
     )
     forest = tree_for_projection(_family(), layout=layout)
-    assert forest[0]["hidden_count"] == 3  # the section's agents are still below root
+    assert forest[0]["hidden_count"] == 3  # the group's agents are still below root
 
 
 def test_folds_are_saved_only_while_there_are_any_and_forgotten_when_the_agent_is_gone(
@@ -314,11 +345,11 @@ def test_a_fold_counts_hidden_agents_by_state_worst_first_each_agent_once() -> N
     assert calm[0]["hidden_states"] == {}
 
 
-def test_a_collapsed_section_counts_and_shows_through_a_folded_parent_inside_it() -> None:
+def test_a_collapsed_group_counts_and_shows_through_a_folded_parent_inside_it() -> None:
     def section(folded: set[str]) -> dict:
         layout = TreeLayout(
-            orders={"root": ["sep:1234abcd", "a", "b"]},
-            separators={"sep:1234abcd": {"name": "Later", "collapsed": True}},
+            orders={"root": ["grp:1234abcd"], "grp:1234abcd": ["a", "b"]},
+            groups={"grp:1234abcd": {"name": "Later", "collapsed": True}},
             folded=folded,
         )
         return tree_for_projection(_family({"a1": "awaiting_input"}), layout=layout)[0]["children"][
@@ -332,10 +363,10 @@ def test_a_collapsed_section_counts_and_shows_through_a_folded_parent_inside_it(
         assert heading["folded_status"] == "awaiting_input"
 
 
-def test_a_folded_parent_shows_through_a_collapsed_section_whose_child_is_folded() -> None:
+def test_a_folded_parent_shows_through_a_collapsed_group_whose_child_is_folded() -> None:
     layout = TreeLayout(
-        orders={"root": ["sep:1234abcd", "a", "b"]},
-        separators={"sep:1234abcd": {"name": "Later", "collapsed": True}},
+        orders={"root": ["grp:1234abcd"], "grp:1234abcd": ["a", "b"]},
+        groups={"grp:1234abcd": {"name": "Later", "collapsed": True}},
         folded={"a", "root"},
     )
     root = tree_for_projection(_family({"a1": "awaiting_input"}), layout=layout)[0]
@@ -365,21 +396,24 @@ def test_program_panes_are_roots_ordered_with_the_agents_by_the_layout() -> None
     assert [node["id"] for node in forest] == ["%3", "root", "%9", "other"]
 
 
-def test_a_separator_heads_and_folds_a_section_of_program_panes() -> None:
+def test_a_group_heads_and_folds_its_program_pane_members() -> None:
     programs = [_program("%9", "nvim"), _program("%3", "lazygit")]
-    orders = {"": ["root", "other", "sep:1234abcd", "%9", "%3"]}
-    layout = TreeLayout(orders=orders, separators={"sep:1234abcd": {"name": "Tools"}})
+    orders = {"": ["root", "other", "grp:1234abcd"], "grp:1234abcd": ["%9", "%3"]}
+    layout = TreeLayout(orders=orders, groups={"grp:1234abcd": {"name": "Tools"}})
     forest = tree_for_projection(_family(), layout=layout, programs=programs)
-    assert [node["id"] for node in forest] == ["root", "other", "sep:1234abcd", "%9", "%3"]
-    assert forest[2]["count"] == 2  # the section counts program leaves like agents
+    assert [node["id"] for node in forest] == ["root", "other", "grp:1234abcd"]
+    heading = forest[2]
+    assert heading["count"] == 2  # the group counts program leaves like agents
+    assert [child["id"] for child in heading["children"]] == ["%9", "%3"]
 
     collapsed = TreeLayout(
         orders=orders,
-        separators={"sep:1234abcd": {"name": "Tools", "collapsed": True}},
+        groups={"grp:1234abcd": {"name": "Tools", "collapsed": True}},
     )
     forest = tree_for_projection(_family(), layout=collapsed, programs=programs)
-    assert [node["id"] for node in forest] == ["root", "other", "sep:1234abcd"]
+    assert [node["id"] for node in forest] == ["root", "other", "grp:1234abcd"]
     heading = forest[2]
     assert heading["count"] == 2
     assert heading["folded"] == ["%9", "%3"]
     assert heading["folded_status"] is None  # idle programs show no status through the fold
+    assert heading["children"] == []

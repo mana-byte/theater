@@ -9,6 +9,7 @@ import pytest
 from regie.controllers.actions import ActionRecord, ActionState
 from regie.menu import MenuItem
 from regie.widgets import ParticipantTree
+from regie.widgets.command_bar import CommandBar
 from regie.widgets.name_editor import DirectoryEditor, FilterEditor
 
 from packages.regie.tests.support.app_fakes import build_app
@@ -121,29 +122,54 @@ async def test_a_toggle_option_does_its_thing_and_closes_the_menu() -> None:
 
 
 @pytest.mark.asyncio
-async def test_add_separator_works_on_the_row_the_cursor_came_from() -> None:
+async def test_group_works_on_the_row_the_cursor_came_from() -> None:
     app, _client, _presentation = build_app()
 
     async with app.run_test(size=(60, 40)) as pilot:
         tree = await _ready(app, pilot)
         tree.select("participant-2")
         tree.open_menu()
-        await wait_until(pilot, lambda: ("m", "separator") in tree._key_widgets)
-        tree.select_key(("m", "separator"))
+        await wait_until(pilot, lambda: ("m", "group") in tree._key_widgets)
+        tree.select_key(("m", "group"))
 
-        await pilot.press("enter")
-        await wait_until(pilot, lambda: any(key[0] == "s" for key in tree.selectable_keys))
+        await pilot.press("enter")  # unfolds the group list
+        await wait_until(pilot, lambda: ("m", "group/new") in tree._key_widgets)
+        tree.select_key(("m", "group/new"))
+        await pilot.press("enter")  # New group… opens the bar
+        bar = app.query_one(CommandBar)
+        await wait_until(pilot, lambda: bar.is_open)
         assert not tree.in_menu
+        await pilot.press(*"Backend", "enter")
+        await wait_until(pilot, lambda: any(key[0] == "s" for key in tree.selectable_keys))
 
 
 @pytest.mark.asyncio
-async def test_add_separator_is_disabled_when_the_menu_was_entered_from_nowhere() -> None:
+async def test_group_is_disabled_when_the_menu_was_entered_from_nowhere() -> None:
     app, _client, _presentation = build_app()
 
     async with app.run_test(size=(60, 40)) as pilot:
         await _ready(app, pilot)
-        item = next(item for item in app._menu_items() if item.id == "separator")
+        item = next(item for item in app._menu_items() if item.id == "group")
         assert not item.enabled  # no origin row yet: the cursor has not been to the menu
+
+
+@pytest.mark.asyncio
+async def test_the_row_a_menu_acts_on_keeps_a_quiet_marker() -> None:
+    app, _client, _presentation = build_app()
+
+    async with app.run_test(size=(60, 40)) as pilot:
+        tree = await _ready(app, pilot)
+        tree.select("participant-2")
+        tree.open_menu()
+        await wait_until(pilot, lambda: ("m", "group") in tree._key_widgets)
+        origin = tree._key_widgets[("p", "participant-2")]
+        # The cursor moved into the menu; the row it acts on stays quietly marked.
+        assert not origin.has_class("tree-cursor")
+        assert origin.has_class("tree-menu-origin")
+
+        tree.close_menu()
+        await wait_until(pilot, lambda: not origin.has_class("tree-menu-origin"))
+        assert origin.has_class("tree-cursor")  # the cursor comes back to the row
 
 
 @pytest.mark.asyncio
@@ -529,7 +555,7 @@ async def test_an_option_shows_the_key_that_does_the_same_read_from_the_bindings
             "programs": "p",
             "resume": None,
             "transcript": None,
-            "separator": "-",
+            "group": "g",
             "bus": "v",
             "usage": "$",
             "theme": None,

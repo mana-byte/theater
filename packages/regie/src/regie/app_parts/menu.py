@@ -78,7 +78,7 @@ class MenuActions(_AppBase):
                 choices=self._menu_resume,
             ),
             *([recover] if recover is not None else []),
-            self._menu_separator(origin),
+            self._menu_group(origin),
             MenuItem(
                 "bus",
                 "Hide bus panel" if self.bus_visible else "Show bus panel",
@@ -280,15 +280,15 @@ class MenuActions(_AppBase):
             run=partial(self.spawn_harness, choice.harness),
         )
 
-    def _menu_separator(self, origin: Key | None) -> MenuItem:
+    def _menu_group(self, origin: Key | None) -> MenuItem:
         fits = origin is not None and origin[0] in {"p", "s", "u"}
         return MenuItem(
-            "separator",
-            "Add separator",
-            "a named divider above the row you came from" if fits else "needs a row or heading",
+            "group",
+            "Group row…",
+            "file it under a named group" if fits else "needs a row or heading",
             enabled=fits,
-            run=self.action_add_separator,
-            shortcut=self._menu_shortcut("add_separator"),
+            choices=self._group_menu_choices(origin) if fits else None,
+            shortcut=self._menu_shortcut("group_row"),
         )
 
     # ---- keys and clicks ------------------------------------------------------------------

@@ -8,7 +8,9 @@ from typing import Literal, NotRequired, TypedDict
 from regie.marks import RowMark
 
 
-class LayoutSeparator(TypedDict):
+class LayoutGroup(TypedDict):
+    """A named tree group as stored in the layout file."""
+
     name: str
     collapsed: NotRequired[Literal[True]]
 
@@ -41,6 +43,8 @@ class ParticipantNode(TypedDict):
 
 
 class SeparatorNode(TypedDict):
+    """A group heading row; layout groups render as these nodes, children included."""
+
     id: str
     kind: Literal["separator"]
     name: str

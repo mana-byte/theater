@@ -31,13 +31,13 @@ from theater.frontend import (
 def _tree_layout_fingerprint(layout: TreeLayout) -> tuple[object, ...]:
     """Content snapshot of the mutable layout; edits re-render without a state change."""
     orders = tuple((parent, tuple(entries)) for parent, entries in sorted(layout.orders.items()))
-    separators = tuple(
+    groups = tuple(
         sorted(
-            (separator_id, record.get("name"), record.get("collapsed") is True)
-            for separator_id, record in layout.separators.items()
+            (group_id, record.get("name"), record.get("collapsed") is True)
+            for group_id, record in layout.groups.items()
         )
     )
-    return orders, separators, layout.pending, tuple(sorted(layout.folded))
+    return orders, groups, tuple(sorted(layout.folded))
 
 
 _STATE_READ_ERRORS = (

@@ -83,11 +83,11 @@ async def test_nothing_wanting_the_human_leaves_the_cursor_alone() -> None:
 
 
 async def test_a_fold_hiding_a_waiting_agent_is_where_the_cursor_lands(tmp_path: Path) -> None:
-    separator_id = "sep:1234abcd"
+    group_id = "grp:1234abcd"
     path = RegiePaths(tmp_path).tree_layout_path
     TreeLayout(
-        orders={"": ["participant-1", separator_id, "participant-2"]},
-        separators={separator_id: {"name": "Backend", "collapsed": True}},
+        orders={"": ["participant-1", group_id], group_id: ["participant-2"]},
+        groups={group_id: {"name": "Backend", "collapsed": True}},
     ).save(path)
     app, _client, _presentation = build_app(
         tree_layout_path=path, projection=_projection("idle", "awaiting_input")
@@ -95,7 +95,7 @@ async def test_a_fold_hiding_a_waiting_agent_is_where_the_cursor_lands(tmp_path:
 
     async with app.run_test() as pilot:
         tree = app.query_one(ParticipantTree)
-        key = ("s", separator_id)
+        key = ("s", group_id)
         await wait_until(pilot, lambda: key in tree.selectable_keys)
         tree.select("participant-1")
         await pilot.press("]")

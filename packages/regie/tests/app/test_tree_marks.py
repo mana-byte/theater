@@ -193,11 +193,11 @@ async def test_a_folded_heading_shows_a_hidden_agents_failed_operation(
     from regie.paths import RegiePaths
     from regie.tree_layout import TreeLayout
 
-    separator_id = "sep:1234abcd"
+    group_id = "grp:1234abcd"
     path = RegiePaths(tmp_path).tree_layout_path
     TreeLayout(
-        orders={"": [separator_id, "participant-1", "participant-2"]},
-        separators={separator_id: {"name": "Backend", "collapsed": True}},
+        orders={"": [group_id], group_id: ["participant-1", "participant-2"]},
+        groups={group_id: {"name": "Backend", "collapsed": True}},
     ).save(path)
     projection = with_operations(
         make_projection(),
@@ -207,8 +207,8 @@ async def test_a_folded_heading_shows_a_hidden_agents_failed_operation(
 
     async with app.run_test() as pilot:
         tree = app.query_one(ParticipantTree)
-        await wait_until(pilot, lambda: ("s", separator_id) in tree._key_widgets)
-        heading = tree._key_widgets[("s", separator_id)]
+        await wait_until(pilot, lambda: ("s", group_id) in tree._key_widgets)
+        heading = tree._key_widgets[("s", group_id)]
         await wait_until(pilot, lambda: glyph in heading.render_line(1).text)
 
 

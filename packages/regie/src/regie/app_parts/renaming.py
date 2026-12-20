@@ -1,4 +1,4 @@
-"""Inline rename of an agent's live-only alias or a separator's name in the tree."""
+"""Inline rename of an agent's live-only alias or a group heading's name in the tree."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ from regie.widgets.renameable import RenameableRow
 
 class RenameActions(_AppBase):
     async def action_rename(self) -> None:
-        """Open the inline name editor on the selected agent, program, or separator."""
+        """Open the inline name editor on the selected agent, program, or group heading."""
         if self._usage_panel.in_footer:
             return
         tree = self.query_one(ParticipantTree)

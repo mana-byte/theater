@@ -255,9 +255,9 @@ connected harness can use it.
 | Key | Action |
 | --- | --- |
 | `j` / `k` or `↑` / `↓` | Move through the agent tree |
-| `J` / `K` | Move the selected agent or separator among its siblings |
-| `-` | Add a named separator above the selected row |
-| `Enter` on a separator | Fold or unfold its section (or click anywhere on it but its name); the heading counts its agents |
+| `J` / `K` | Move the selected row within its container (agent children, a group, or the roots) |
+| `g` or `-` | Open the group list: pick a group to file the row under it (Enter, no typing), `New group…` to name a fresh one in the bar, `No group` to send it back to its default place; on a heading, the list nests it and hides its own descendants. `/` filters the list |
+| `Enter` on a group heading | Fold or unfold the group (or click anywhere on it but its name); the heading counts its members |
 | `Enter` | Stage the selected agent |
 | `h` / `l` | Stage its trajectory / live terminal; press again to focus |
 | `H` / `L` | Open and focus its trajectory / live terminal immediately |
@@ -266,8 +266,8 @@ connected harness can use it.
 | `Ctrl+P` | Open the options menu |
 | `Esc` | Close a focused trajectory and return to the tree |
 | `<tmux prefix> h` | Return from a staged terminal or a trajectory to the tree |
-| `r` | Rename the selected agent's live alias or separator in place (or click its name); Enter saves, Esc or a click elsewhere cancels |
-| `x` | Kill the selected agent's pane, or delete the selected separator; a folded one also kills every agent it hides |
+| `r` | Rename the selected agent's live alias or group heading in place (or click its name); Enter saves, Esc or a click elsewhere cancels |
+| `x` | Kill the selected agent's pane, or delete the selected group (its rows return to their default places); a folded group also kills every agent it hides |
 | `$` | Show or hide the usage footer (hidden by default; also in the options menu) |
 | `q` | Leave the régie; agents keep running |
 
@@ -278,7 +278,7 @@ or `none`; set `tree_ambience_when = "tree"` to play it while the tree has focus
 own ambiences are plugins in `$THEATER_HOME/regie/plugins/` (see `packages/regie/README.md`).
 
 The tmux prefix is usually `Ctrl+B` unless you changed it. Messages are typed in a bar that opens
-under the tree. A new separator is named on its heading, and a spawned agent's directory is typed
+under the tree. Groups are named in that bar too (`g`), and a spawned agent's directory is typed
 on its own row, where the directory will show; Tab completes it. Enter submits; Esc or a click
 elsewhere cancels.
 

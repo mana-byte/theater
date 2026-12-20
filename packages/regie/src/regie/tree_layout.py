@@ -1,4 +1,12 @@
-"""Persistent local ordering for the Régie participant tree."""
+"""Persistent local ordering and grouping for the Régie participant tree.
+
+A layout stores two things: ``orders`` maps a container key to the row ids listed in
+it, in display order — ``""`` is the root, a participant id is that agent's children,
+a group id is that group's members. ``groups`` records the named headings; a group id
+listed in some container's order is a heading row there, and its own order list holds
+its members. Membership is explicit: a row renders in the container that lists it,
+else in its default container (lineage parent, or the root).
+"""
 
 from __future__ import annotations
 
@@ -11,18 +19,16 @@ from pathlib import Path
 from typing import Any
 
 from regie.atomic_file import atomic_write
-from regie.tree_nodes import LayoutSeparator
+from regie.tree_nodes import LayoutGroup
 
-_VERSION = 1
-_SEPARATOR_ID = re.compile(r"sep:[0-9a-f]{8}\Z")
+_VERSION = 2
+_GROUP_ID = re.compile(r"(?:sep|grp):[0-9a-f]{8}\Z")
 
 
 @dataclass(slots=True)
 class TreeLayout:
     orders: dict[str, list[str]] = field(default_factory=dict)
-    separators: dict[str, LayoutSeparator] = field(default_factory=dict)
-    #: A separator still waiting for its first name: shown, never saved.
-    pending: str | None = None
+    groups: dict[str, LayoutGroup] = field(default_factory=dict)
     #: Participants whose children are folded away; saved only while there are any.
     folded: set[str] = field(default_factory=set)
 
@@ -41,28 +47,30 @@ class TreeLayout:
 
     @classmethod
     def _from_wire(cls, value: Any) -> TreeLayout:
-        if not isinstance(value, dict) or value.get("version") != _VERSION:
+        if not isinstance(value, dict):
+            raise TypeError("unsupported or missing version")
+        version = value.get("version")
+        if version == 1:
+            orders, groups = _migrate_v1(value)
+        elif version == _VERSION:
+            raw_orders = value.get("orders")
+            raw_groups = value.get("groups")
+            if not isinstance(raw_orders, dict) or not isinstance(raw_groups, dict):
+                raise TypeError("orders and groups must be objects")
+            orders = _orders_from_wire(raw_orders)
+            groups = _groups_from_wire(raw_groups)
+            _validate_group_ownership(orders)
+        else:
             raise ValueError("unsupported or missing version")
-        raw_orders = value.get("orders")
-        raw_separators = value.get("separators")
-        if not isinstance(raw_orders, dict) or not isinstance(raw_separators, dict):
-            raise TypeError("orders and separators must be objects")
-        orders = _orders_from_wire(raw_orders)
-        separators = _separators_from_wire(raw_separators)
-        _validate_separator_ownership(orders)
-        layout = cls(orders, separators)
+        layout = cls(orders, groups)
         layout.folded = _folded_from_wire(value.get("folded", []))
         return layout
 
     def save(self, path: Path) -> None:
-        pending = self.pending
         value = {
             "version": _VERSION,
-            "orders": {
-                parent: [entry for entry in entries if entry != pending]
-                for parent, entries in self.orders.items()
-            },
-            "separators": {k: v for k, v in self.separators.items() if k != pending},
+            "orders": self.orders,
+            "groups": self.groups,
             **({"folded": sorted(self.folded)} if self.folded else {}),
         }
         atomic_write(
@@ -70,14 +78,34 @@ class TreeLayout:
             (json.dumps(value, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8"),
         )
 
-    def ordered(self, parent_id: str | None, participant_ids: list[str]) -> tuple[str, ...]:
+    def ordered(
+        self,
+        parent_id: str | None,
+        participant_ids: list[str],
+        *,
+        alive: Collection[str] | None = None,
+    ) -> tuple[str, ...]:
+        """Stored order of one container, then unstored candidates appended.
+
+        Stored entries survive when they are alive (default: the candidates) or are
+        group ids; group containers pass ``alive`` and no candidates so membership is
+        purely stored, while the root and agent containers auto-append new rows.
+        """
         parent_key = parent_id or ""
         available = set(participant_ids)
+        living = available if alive is None else set(alive)
         stored = self.orders.get(parent_key, ())
-        result = [entry for entry in stored if entry in available or entry in self.separators]
+        result = [entry for entry in stored if entry in living or entry in self.groups]
         present = set(result)
         result.extend(entry for entry in participant_ids if entry not in present)
         return tuple(result)
+
+    def container_of(self, item_id: str) -> str | None:
+        """The container key whose order lists *item_id*, or None when it is unstored."""
+        return next(
+            (key for key, entries in self.orders.items() if item_id in entries),
+            None,
+        )
 
     def move(
         self,
@@ -87,6 +115,7 @@ class TreeLayout:
         sibling_ids: list[str],
         active_participant_ids: Collection[str],
     ) -> bool:
+        """Swap *item_id* with its neighbor inside one container; bounded at the edges."""
         parent_key = parent_id or ""
         visible = list(self.ordered(parent_key, sibling_ids))
         if item_id not in visible:
@@ -108,57 +137,84 @@ class TreeLayout:
                 self.orders[other_parent] = [entry for entry in entries if entry != item_id]
         return True
 
-    def insert_separator(
-        self,
-        parent_id: str | None,
-        above_id: str,
-        name: str,
-        sibling_ids: list[str],
-        active_participant_ids: Collection[str],
-        *,
-        pending: bool = False,
-    ) -> str:
-        """Insert above *above_id*; a pending separator has no name yet and is never saved."""
-        cleaned = name.strip()
-        if not cleaned and not pending:
-            raise ValueError("separator name must not be empty")
-        parent_key = parent_id or ""
-        visible = self.ordered(parent_key, sibling_ids)
-        if above_id not in visible:
-            raise ValueError("separator target is not in this sibling list")
-        stored = self._rewritten_order(parent_key, sibling_ids, active_participant_ids)
-        separator_id = self._new_separator_id()
-        stored.insert(stored.index(above_id), separator_id)
-        self.orders[parent_key] = stored
-        self.separators[separator_id] = {"name": cleaned}
-        if pending:
-            self.discard_pending()
-            self.pending = separator_id
-        return separator_id
+    def place(self, item_id: str, container_key: str, *, index: int | None = None) -> bool:
+        """File *item_id* into *container_key*, leaving any container that held it.
 
-    def discard_pending(self) -> None:
-        """Drop the unnamed separator, if one is waiting."""
-        if self.pending is not None:
-            self.delete_separator(self.pending)
-
-    def rename_separator(self, separator_id: str, name: str) -> bool:
-        cleaned = name.strip()
-        if separator_id not in self.separators or not cleaned:
-            return False
-        self.separators[separator_id]["name"] = cleaned
-        if separator_id == self.pending:
-            self.pending = None
+        Refuses to file a group into itself or one of its own descendants.
+        """
+        cursor = container_key
+        while cursor:
+            if cursor == item_id:
+                return False
+            cursor = self.container_of(cursor) or ""
+        for key, entries in self.orders.items():
+            if key != container_key and item_id in entries:
+                self.orders[key] = [entry for entry in entries if entry != item_id]
+        entries = self.orders.setdefault(container_key, [])
+        if item_id in entries:
+            entries.remove(item_id)
+        if index is None:
+            entries.append(item_id)
+        else:
+            entries.insert(min(index, len(entries)), item_id)
         return True
 
-    def toggle_separator(self, separator_id: str) -> bool:
-        """Fold or unfold the section a separator heads; false if it is unknown."""
-        record = self.separators.get(separator_id)
+    def unplace(self, item_id: str) -> str | None:
+        """Drop *item_id* from its container so it returns to its default one."""
+        container = self.container_of(item_id)
+        if container is None:
+            return None
+        self.orders[container] = [entry for entry in self.orders[container] if entry != item_id]
+        return container
+
+    def create_group(
+        self, name: str, *, container_key: str = "", above_id: str | None = None
+    ) -> str:
+        """A new named group, listed in *container_key* above *above_id* (else appended)."""
+        cleaned = name.strip()
+        if not cleaned:
+            raise ValueError("group name must not be empty")
+        group_id = self._new_group_id()
+        self.groups[group_id] = {"name": cleaned}
+        entries = self.orders.setdefault(container_key, [])
+        if above_id is not None and above_id in entries:
+            entries.insert(entries.index(above_id), group_id)
+        else:
+            entries.append(group_id)
+        self.orders.setdefault(group_id, [])
+        return group_id
+
+    def rename_group(self, group_id: str, name: str) -> bool:
+        cleaned = name.strip()
+        if group_id not in self.groups or not cleaned:
+            return False
+        self.groups[group_id]["name"] = cleaned
+        return True
+
+    def toggle_group(self, group_id: str) -> bool:
+        """Fold or unfold a group; false if it is unknown."""
+        record = self.groups.get(group_id)
         if record is None:
             return False
         if record.get("collapsed"):
             del record["collapsed"]
         else:
             record["collapsed"] = True
+        return True
+
+    def delete_group(self, group_id: str) -> bool:
+        """Delete a group: rows return to their default containers, subgroups move up."""
+        if self.groups.pop(group_id, None) is None:
+            return False
+        parent_key = self.container_of(group_id) or ""
+        parent = self.orders.get(parent_key, [])
+        index = parent.index(group_id) if group_id in parent else len(parent)
+        self.orders[parent_key] = [entry for entry in parent if entry != group_id]
+        members = self.orders.pop(group_id, [])
+        # Subgroups lose their container with the group: re-home them where it stood.
+        subgroups = [member for member in members if member in self.groups]
+        for offset, subgroup in enumerate(subgroups):
+            self.orders[parent_key].insert(index + offset, subgroup)
         return True
 
     def toggle_fold(self, participant_id: str) -> bool:
@@ -173,21 +229,6 @@ class TreeLayout:
         """Forget folds of participants that are gone, so the file does not grow."""
         self.folded &= set(active_participant_ids)
 
-    def delete_separator(self, separator_id: str) -> bool:
-        if self.separators.pop(separator_id, None) is None:
-            return False
-        if separator_id == self.pending:
-            self.pending = None
-        for parent_id, entries in self.orders.items():
-            self.orders[parent_id] = [entry for entry in entries if entry != separator_id]
-        return True
-
-    def parent_key_for_separator(self, separator_id: str) -> str | None:
-        return next(
-            (parent_id for parent_id, entries in self.orders.items() if separator_id in entries),
-            None,
-        )
-
     def _rewritten_order(
         self,
         parent_key: str,
@@ -197,14 +238,14 @@ class TreeLayout:
         retained = [
             entry
             for entry in self.orders.get(parent_key, ())
-            if entry in self.separators or entry in active_participant_ids
+            if entry in self.groups or entry in active_participant_ids
         ]
         return list(dict.fromkeys((*retained, *sibling_ids)))
 
-    def _new_separator_id(self) -> str:
-        while (separator_id := f"sep:{secrets.token_hex(4)}") in self.separators:
+    def _new_group_id(self) -> str:
+        while (group_id := f"grp:{secrets.token_hex(4)}") in self.groups:
             pass
-        return separator_id
+        return group_id
 
 
 def _orders_from_wire(raw_orders: dict[Any, Any]) -> dict[str, list[str]]:
@@ -220,23 +261,23 @@ def _orders_from_wire(raw_orders: dict[Any, Any]) -> dict[str, list[str]]:
     return orders
 
 
-def _separators_from_wire(raw_separators: dict[Any, Any]) -> dict[str, LayoutSeparator]:
-    separators: dict[str, LayoutSeparator] = {}
-    for separator_id, record in raw_separators.items():
-        if not isinstance(separator_id, str) or _SEPARATOR_ID.fullmatch(separator_id) is None:
-            raise ValueError("separator ids must be 'sep:' followed by eight lowercase hex digits")
+def _groups_from_wire(raw_groups: dict[Any, Any]) -> dict[str, LayoutGroup]:
+    groups: dict[str, LayoutGroup] = {}
+    for group_id, record in raw_groups.items():
+        if not isinstance(group_id, str) or _GROUP_ID.fullmatch(group_id) is None:
+            raise ValueError("group ids must be 'grp:' (or legacy 'sep:') plus eight hex digits")
         if not isinstance(record, dict) or not {"name"} <= set(record) <= {"name", "collapsed"}:
-            raise TypeError("each separator holds a name and an optional collapsed flag")
+            raise TypeError("each group holds a name and an optional collapsed flag")
         name = record.get("name")
         if not isinstance(name, str) or not name.strip():
-            raise ValueError("separator names must be non-empty strings")
+            raise ValueError("group names must be non-empty strings")
         if record.get("collapsed", False) is not True and "collapsed" in record:
-            raise TypeError("a separator's collapsed flag is either true or absent")
-        separator: LayoutSeparator = {"name": name.strip()}
+            raise TypeError("a group's collapsed flag is either true or absent")
+        group: LayoutGroup = {"name": name.strip()}
         if "collapsed" in record:
-            separator["collapsed"] = True
-        separators[separator_id] = separator
-    return separators
+            group["collapsed"] = True
+        groups[group_id] = group
+    return groups
 
 
 def _folded_from_wire(raw: Any) -> set[str]:
@@ -245,14 +286,46 @@ def _folded_from_wire(raw: Any) -> set[str]:
     return set(raw)
 
 
-def _validate_separator_ownership(orders: dict[str, list[str]]) -> None:
+def _validate_group_ownership(orders: dict[str, list[str]]) -> None:
     seen: set[str] = set()
     for entries in orders.values():
         for entry in entries:
-            if entry.startswith("sep:") and entry in seen:
-                raise ValueError("a separator may belong to only one sibling list")
-            if entry.startswith("sep:"):
+            if _GROUP_ID.fullmatch(entry):
+                if entry in seen:
+                    raise ValueError("a group may belong to only one container")
                 seen.add(entry)
+
+
+def _migrate_v1(value: dict[str, Any]) -> tuple[dict[str, list[str]], dict[str, LayoutGroup]]:
+    """Version 1 stored positional sections: a separator owned the rows below it.
+
+    Each separator becomes a group whose members are the rows that followed it, and
+    the rows before the first separator stay ungrouped in their container.
+    """
+    raw_orders = value.get("orders")
+    raw_separators = value.get("separators")
+    if not isinstance(raw_orders, dict) or not isinstance(raw_separators, dict):
+        raise TypeError("orders and separators must be objects")
+    orders = _orders_from_wire(raw_orders)
+    separators = _groups_from_wire(raw_separators)
+    _validate_group_ownership(orders)
+    groups: dict[str, LayoutGroup] = {}
+    migrated: dict[str, list[str]] = {}
+    for key, entries in orders.items():
+        kept: list[str] = []
+        current: str | None = None
+        for entry in entries:
+            if entry in separators:
+                groups[entry] = separators[entry]
+                kept.append(entry)
+                migrated[entry] = []
+                current = entry
+            elif current is None:
+                kept.append(entry)
+            else:
+                migrated[current].append(entry)
+        migrated[key] = kept
+    return migrated, groups
 
 
 __all__ = ["TreeLayout"]

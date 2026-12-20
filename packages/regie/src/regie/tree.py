@@ -170,11 +170,14 @@ def _is_separator(node: TreeNode) -> TypeGuard[SeparatorNode]:
 
 
 def _descendants(nodes: list[TreeNode]) -> list[TreeNode]:
-    """Every participant below *nodes*, including those a folded section already hides."""
+    """Every leaf row below *nodes*, including what folded groups already hide."""
     found: list[TreeNode] = []
     for node in nodes:
         if _is_separator(node):
-            found.extend(node.get("folded_agents", []))  # already flat: each with its subtree
+            if node.get("collapsed"):
+                found.extend(node.get("folded_agents", []))  # already flat: each with its subtree
+            else:
+                found.extend(_descendants(node["children"]))
         else:
             found.append(node)
             found.extend(cast(ParticipantNode, node).get("hidden_agents", []))  # inner folds
@@ -182,28 +185,22 @@ def _descendants(nodes: list[TreeNode]) -> list[TreeNode]:
     return found
 
 
-def _sections(built: list[TreeNode]) -> list[TreeNode]:
-    """Count each separator's agents; a collapsed one folds them away and records their ids."""
-    visible: list[TreeNode] = []
-    heading: SeparatorNode | None = None
-    count = 0
-    for node in built:
-        if _is_separator(node):
-            heading, count = node, 0
-            visible.append(node)
-            continue
-        if heading is not None:
-            agents = _descendants([node])
-            count += len(agents)
-            heading["count"] = count
-            if heading["collapsed"]:
-                hidden = [*heading.get("folded_agents", []), *agents]
-                heading["folded_agents"] = hidden
-                heading["folded"] = [agent["id"] for agent in hidden]
-                heading["folded_status"] = _fold_summary(hidden)[0]
-                continue
-        visible.append(node)
-    return visible
+def _stored_containers(layout: TreeLayout) -> dict[str, str]:
+    """The first container listing each row id; explicit placement wins over defaults."""
+    stored: dict[str, str] = {}
+    for key, entries in layout.orders.items():
+        for entry in entries:
+            stored.setdefault(entry, key)
+    return stored
+
+
+def _default_members(groups: ParticipantGroups, program_ids: Iterable[str]) -> dict[str, list[str]]:
+    """Rows belonging to each container by default, in default order, while unstored."""
+    members: dict[str, list[str]] = {"": [*groups.siblings[None], *program_ids]}
+    for parent_id, child_ids in groups.siblings.items():
+        if parent_id is not None:
+            members[parent_id] = child_ids
+    return members
 
 
 def tree_for_projection(
@@ -219,8 +216,9 @@ def tree_for_projection(
     """Adapt public participants to the presentation renderer's nested forest.
 
     A pending spawn is drawn last among the roots, where Theater places a new agent.
-    Program panes are roots of the same forest, ordered with the agents by the layout
-    so separators, moves and section folds apply to them too.
+    Program panes are roots of the same forest. Layout groups are heading nodes whose
+    children are their explicit members; a row renders in the container that lists it,
+    else in its default container (lineage parent, or the root).
     """
     participants = projection.participants
     nodes = {
@@ -233,20 +231,54 @@ def tree_for_projection(
         for participant_id, item in participants.items()
     }
     program_nodes = {node["id"]: node for node in (program_node(row) for row in programs or [])}
-    groups = participant_groups(projection)
-    active_layout = layout or TreeLayout()
-
-    visited: set[str] = set()
-
-    def build(participant_id: str, ancestry: frozenset[str]) -> ParticipantNode:
-        visited.add(participant_id)
-        node = nodes[participant_id].copy()
-        node["children"] = build_siblings(
-            participant_id,
-            groups.siblings.get(participant_id, []),
-            ancestry | {participant_id},
+    builder = _ForestBuilder(
+        nodes,
+        program_nodes,
+        participant_groups(projection),
+        layout or TreeLayout(),
+    )
+    roots = builder.roots()
+    if pending_spawn is not None:
+        roots.append(
+            cast(PendingSpawnNode, {**pending_spawn, "id": "new", "kind": "spawn", "children": []})
         )
-        if participant_id in active_layout.folded and node["children"]:
+    return roots
+
+
+class _ForestBuilder:
+    """Builds the render forest from participant nodes, program leaves, and the layout."""
+
+    def __init__(
+        self,
+        nodes: dict[str, ParticipantNode],
+        program_nodes: dict[str, ProgramNode],
+        groups: ParticipantGroups,
+        layout: TreeLayout,
+    ) -> None:
+        self._nodes = nodes
+        self._program_nodes = program_nodes
+        self._groups = groups
+        self._layout = layout
+        self._alive = {*nodes, *program_nodes}
+        # Explicit placement wins over the default container (corrupt duplicates
+        # render once, in the first list that claims them).
+        self._stored_container = _stored_containers(layout)
+        self._default_members = _default_members(groups, program_nodes)
+        self._visited: set[str] = set()
+
+    def roots(self) -> list[TreeNode]:
+        roots = self._build_siblings("", frozenset())
+        # Safety net: anyone no container reached (lineage cycles, dead containers).
+        for participant_id in self._groups.ordered_ids:
+            if participant_id not in self._visited:
+                roots.append(self._build_participant(participant_id, frozenset()))
+        return roots
+
+    def _build_participant(self, participant_id: str, ancestry: frozenset[str]) -> ParticipantNode:
+        self._visited.add(participant_id)
+        node = self._nodes[participant_id].copy()
+        node["children"] = self._build_siblings(participant_id, ancestry | {participant_id})
+        if participant_id in self._layout.folded and node["children"]:
             hidden = _descendants(node["children"])
             node["hidden_count"] = len(hidden)
             node["hidden_ids"] = [agent["id"] for agent in hidden]
@@ -255,37 +287,51 @@ def tree_for_projection(
             node["children"] = []
         return node
 
-    def build_siblings(
-        parent_id: str | None,
-        participant_ids: list[str],
-        ancestry: frozenset[str],
-    ) -> list[TreeNode]:
-        built: list[TreeNode] = []
-        for item_id in active_layout.ordered(parent_id, participant_ids):
-            if item_id in nodes:
-                if item_id not in ancestry and item_id not in visited:
-                    built.append(build(item_id, ancestry))
-                continue
-            program = program_nodes.get(item_id)
-            if program is not None:
-                built.append(program.copy())
-                continue
-            record = active_layout.separators.get(item_id)
-            name = record.get("name") if record is not None else None
-            if isinstance(name, str) and (name or item_id == active_layout.pending):
-                collapsed = bool(record and record.get("collapsed"))
-                built.append(_separator_node(item_id, name, collapsed=collapsed))
-        return _sections(built)
+    def _build_group(self, group_id: str, ancestry: frozenset[str]) -> SeparatorNode | None:
+        if group_id in ancestry:
+            return None  # corrupt cyclic membership: skip rather than recurse forever
+        record = self._layout.groups[group_id]
+        children = self._build_siblings(group_id, ancestry | {group_id})
+        node = _separator_node(group_id, record["name"], collapsed=bool(record.get("collapsed")))
+        hidden = _descendants(children)
+        node["count"] = len(hidden)
+        if record.get("collapsed"):
+            node["folded_agents"] = hidden
+            node["folded"] = [agent["id"] for agent in hidden]
+            node["folded_status"] = _fold_summary(hidden)[0]
+        else:
+            node["children"] = children
+        return node
 
-    roots = build_siblings(None, [*groups.siblings[None], *program_nodes], frozenset())
-    for participant_id in groups.ordered_ids:
-        if participant_id not in visited:
-            roots.append(build(participant_id, frozenset()))
-    if pending_spawn is not None:
-        roots.append(
-            cast(PendingSpawnNode, {**pending_spawn, "id": "new", "kind": "spawn", "children": []})
-        )
-    return roots
+    def _build_siblings(self, container_key: str, ancestry: frozenset[str]) -> list[TreeNode]:
+        stored = [
+            entry
+            for entry in self._layout.orders.get(container_key, ())
+            if (entry in self._alive or entry in self._layout.groups)
+            and self._stored_container.get(entry) == container_key
+        ]
+        present = set(stored)
+        defaults = [
+            row_id
+            for row_id in self._default_members.get(container_key, ())
+            if row_id not in present and self._stored_container.get(row_id) is None
+        ]
+        built: list[TreeNode | None] = []
+        for item_id in [*stored, *defaults]:
+            built.append(self._build_row(item_id, ancestry))
+        return [node for node in built if node is not None]
+
+    def _build_row(self, item_id: str, ancestry: frozenset[str]) -> TreeNode | None:
+        if item_id in self._nodes:
+            if item_id not in ancestry and item_id not in self._visited:
+                return self._build_participant(item_id, ancestry)
+            return None
+        program = self._program_nodes.get(item_id)
+        if program is not None:
+            return program.copy()
+        if item_id in self._layout.groups:
+            return self._build_group(item_id, ancestry)
+        return None
 
 
 def rows_for_projection(
