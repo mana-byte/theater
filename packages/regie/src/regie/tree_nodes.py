@@ -60,7 +60,28 @@ class PendingSpawnNode(TypedDict):
     stage_reason: NotRequired[str]
 
 
-type TreeNode = ParticipantNode | SeparatorNode | PendingSpawnNode
+class ProgramNode(TypedDict):
+    """An unmanaged program pane as a leaf of the same tree as the agents.
+
+    Not a daemon participant: the id is the tmux pane id, plumbing never shown.
+    """
+
+    id: str
+    kind: Literal["program"]
+    tier: str
+    harness: str
+    icon: str | None
+    name: str
+    status: str
+    cwd: str | None
+    tmux_pane: str | None
+    addressable: bool
+    glyph: NotRequired[str]
+    stage_reason: NotRequired[str]
+    children: list[TreeNode]
+
+
+type TreeNode = ParticipantNode | SeparatorNode | PendingSpawnNode | ProgramNode
 
 
 class RawRenderNode(TypedDict, total=False):

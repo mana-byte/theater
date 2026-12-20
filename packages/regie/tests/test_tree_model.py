@@ -341,3 +341,45 @@ def test_a_folded_parent_shows_through_a_collapsed_section_whose_child_is_folded
     root = tree_for_projection(_family({"a1": "awaiting_input"}), layout=layout)[0]
     assert root["hidden_count"] == 3 and sorted(root["hidden_ids"]) == ["a", "a1", "b"]
     assert root["hidden_status"] == "awaiting_input"
+
+
+# ---- program panes in the same tree -----------------------------------------------------------
+
+
+def _program(pane: str, command: str, **extra: object) -> dict:
+    return {"pane": pane, "command": command, "cwd": "/workspace", **extra}
+
+
+def test_program_panes_are_roots_ordered_with_the_agents_by_the_layout() -> None:
+    programs = [_program("%9", "nvim", name="editor", glyph="✎"), _program("%3", "lazygit")]
+    forest = tree_for_projection(_family(), programs=programs)
+    assert [node["id"] for node in forest] == ["root", "other", "%9", "%3"]
+    editor, runner = forest[2], forest[3]
+    assert editor["kind"] == "program" and editor["name"] == "editor"
+    assert editor["glyph"] == "✎" and editor["tmux_pane"] == "%9"
+    assert editor["addressable"] is False and editor["children"] == []
+    assert runner["name"] == "lazygit" and "glyph" not in runner  # command is the fallback name
+
+    layout = TreeLayout(orders={"": ["%3", "root", "%9", "other"]})
+    forest = tree_for_projection(_family(), layout=layout, programs=programs)
+    assert [node["id"] for node in forest] == ["%3", "root", "%9", "other"]
+
+
+def test_a_separator_heads_and_folds_a_section_of_program_panes() -> None:
+    programs = [_program("%9", "nvim"), _program("%3", "lazygit")]
+    orders = {"": ["root", "other", "sep:1234abcd", "%9", "%3"]}
+    layout = TreeLayout(orders=orders, separators={"sep:1234abcd": {"name": "Tools"}})
+    forest = tree_for_projection(_family(), layout=layout, programs=programs)
+    assert [node["id"] for node in forest] == ["root", "other", "sep:1234abcd", "%9", "%3"]
+    assert forest[2]["count"] == 2  # the section counts program leaves like agents
+
+    collapsed = TreeLayout(
+        orders=orders,
+        separators={"sep:1234abcd": {"name": "Tools", "collapsed": True}},
+    )
+    forest = tree_for_projection(_family(), layout=collapsed, programs=programs)
+    assert [node["id"] for node in forest] == ["root", "other", "sep:1234abcd"]
+    heading = forest[2]
+    assert heading["count"] == 2
+    assert heading["folded"] == ["%9", "%3"]
+    assert heading["folded_status"] is None  # idle programs show no status through the fold

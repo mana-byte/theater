@@ -100,8 +100,13 @@ class ControlActions(_AppBase):
         if tree.selected_key is not None and tree.selected_key[0] == "s":
             row = tree._key_widgets.get(tree.selected_key)
             # A folded section goes with its heading: every agent it hides is killed too.
+            # Program panes the section hides are left running: they are not daemon
+            # participants, and killing a user's editor with unsaved work is unrecoverable.
+            projection = self._state.projection
+            participants = projection.participants if projection is not None else {}
             for participant_id in sorted(getattr(row, "folded_ids", ())):
-                self._start_action(self.submit_termination(participant_id))
+                if participant_id in participants:
+                    self._start_action(self.submit_termination(participant_id))
             self.delete_separator(tree.selected_key[1])
             return
         participant_id = self._selected_id()

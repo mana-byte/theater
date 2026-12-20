@@ -25,7 +25,7 @@ class TreeOrganization(_AppBase):
         tree = self.query_one(ParticipantTree)
         key = tree.selected_key
         projection = self._state.projection
-        if key is None or key[0] not in {"p", "s"} or projection is None:
+        if key is None or key[0] not in {"p", "s", "u"} or projection is None:
             return
         context = self._organization_context(key, projection)
         if context is None:
@@ -36,7 +36,7 @@ class TreeOrganization(_AppBase):
             key[1],
             offset,
             siblings,
-            projection.participants,
+            self._active_row_ids(projection),
         ):
             return
         self._save_tree_layout()
@@ -49,14 +49,14 @@ class TreeOrganization(_AppBase):
         tree = self.query_one(ParticipantTree)
         key = tree.selected_key
         projection = self._state.projection
-        if key is None or key[0] not in {"p", "s"} or projection is None:
+        if key is None or key[0] not in {"p", "s", "u"} or projection is None:
             return
         context = self._organization_context(key, projection)
         if context is None:
             return
         parent_id, siblings = context
         separator_id = self._tree_layout.insert_separator(
-            parent_id, key[1], "", siblings, projection.participants, pending=True
+            parent_id, key[1], "", siblings, self._active_row_ids(projection), pending=True
         )
         self._show_projection(projection)
         tree.select_key(("s", separator_id))
@@ -130,11 +130,16 @@ class TreeOrganization(_AppBase):
         if (projection := self._state.projection) is not None:
             self._show_projection(projection)
 
+    def _active_row_ids(self, projection: StateProjection) -> list[str]:
+        """Participants plus program pane ids, so stored orders keep both root row kinds."""
+        return [*projection.participants, *(pane.pane_id for pane in self._unmanaged or ())]
+
     def _organization_context(
         self,
         key: tuple[str, str],
         projection: StateProjection,
     ) -> tuple[str | None, list[str]] | None:
+        program_panes = [pane.pane_id for pane in self._unmanaged or ()]
         if key[0] == "p":
             participant = projection.participants.get(key[1])
             if participant is None:
@@ -149,9 +154,15 @@ class TreeOrganization(_AppBase):
             parent_id = parent_key or None
             if parent_id is not None and parent_id not in projection.participants:
                 return None
+        elif key[0] == "u" and key[1] in program_panes:
+            parent_id = None  # program panes are roots of the same tree as the agents
         else:
             return None
         siblings = participant_groups(projection).siblings.get(parent_id, [])
+        if parent_id is None:
+            # Roots share one sibling list — agents and program panes alike — so a
+            # move or a new heading keeps every root row in the stored order.
+            siblings = [*siblings, *program_panes]
         if key[1] not in self._tree_layout.ordered(parent_id, siblings):
             return None
         return parent_id, siblings
