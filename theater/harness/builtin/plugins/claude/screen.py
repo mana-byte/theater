@@ -35,13 +35,17 @@ _MODE_LINE_SYMBOLS = "|".join(
 )
 #: The plain footer shape: symbol + indicator + optional " on" + optional hint.
 _MODE_LINE_PLAIN = r"(?:" + _MODE_LINE_SYMBOLS + r")(?: on)?(?: \([^()]*\))?"
-#: Composed at import: the plain footer, or the agent-count footer with its fixed tail.
+_MODE_LINE_SEGMENT = r"(?:← \d+ agents?|\d+ shells?|PR #\d+|↓ to manage)"
+#: Composed at import: the plain footer, or a mode footer with Claude's status segments.
 _MODE_LINE_RE = re.compile(
     r"^(?:"
     + _MODE_LINE_PLAIN
     + r"|(?:"
     + _MODE_LINE_SYMBOLS
-    + r") on \(shift\+tab to cycle\) · ← \d+ agents?"
+    + r") on(?: \(shift\+tab to cycle\))?"
+    + r"(?: · "
+    + _MODE_LINE_SEGMENT
+    + r")+"
     + r"(?:[ \t]+new task\? /clear to save \d+(?:\.\d+)?k tokens)?)$"
 )
 _PLAIN_MODE_LINE_RE = re.compile(r"^" + _MODE_LINE_PLAIN + r"$")

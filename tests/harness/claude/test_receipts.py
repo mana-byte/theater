@@ -609,3 +609,102 @@ async def test_same_cwd_competitor_cannot_claim_unbound_foreign_receipt(
             session_id=path.stem,
             transcript_path=str(path),
         )
+
+
+async def test_same_cwd_receipt_allows_proven_continued_in_fork(
+    claude_daemon, claude_client, tmp_path
+):
+    daemon, root = claude_daemon
+    cwd = tmp_path / "repo"
+    cwd.mkdir()
+    old_sid = "11111111-1111-4111-8111-111111111111"
+    new_sid = "22222222-2222-4222-8222-222222222222"
+    first = _spawn_claude(daemon, cwd, pid="first", token="one")
+    first.session_id = old_sid
+    daemon.store.upsert_participant(first)
+    _spawn_claude(daemon, cwd, pid="second", token="two")
+    old_path = _transcript(root, old_sid, cwd)
+    await _receipt(
+        client=claude_client,
+        pid="first",
+        token="one",
+        session_id=old_sid,
+        transcript_path=str(old_path),
+    )
+    assert await until(
+        lambda: daemon.store.get_participant("first").transcript_location == str(old_path.resolve())
+    )
+    with old_path.open("a", encoding="utf-8") as fh:
+        fh.write(
+            json.dumps(
+                {
+                    "type": "continued-in",
+                    "sessionId": old_sid,
+                    "continuedInSessionId": new_sid,
+                }
+            )
+            + "\n"
+        )
+    new_path = _transcript(root, new_sid, cwd)
+
+    await _receipt(
+        client=claude_client,
+        pid="first",
+        token="one",
+        session_id=new_sid,
+        transcript_path=str(new_path),
+    )
+
+    assert await until(
+        lambda: daemon.store.get_participant("first").transcript_location == str(new_path.resolve())
+    )
+    got = daemon.store.get_participant("first")
+    assert got.session_id == new_sid
+    assert got.session_correlation == str(TranscriptProvenance.EXACT)
+
+
+async def test_same_cwd_receipt_rejects_mismatched_continued_in_target(
+    claude_daemon, claude_client, tmp_path
+):
+    daemon, root = claude_daemon
+    cwd = tmp_path / "repo"
+    cwd.mkdir()
+    old_sid = "11111111-1111-4111-8111-111111111111"
+    other_sid = "44444444-4444-4444-8444-444444444444"
+    wrong_sid = "55555555-5555-4555-8555-555555555555"
+    first = _spawn_claude(daemon, cwd, pid="first", token="one")
+    first.session_id = old_sid
+    daemon.store.upsert_participant(first)
+    _spawn_claude(daemon, cwd, pid="second", token="two")
+    old_path = _transcript(root, old_sid, cwd)
+    await _receipt(
+        client=claude_client,
+        pid="first",
+        token="one",
+        session_id=old_sid,
+        transcript_path=str(old_path),
+    )
+    assert await until(
+        lambda: daemon.store.get_participant("first").transcript_location == str(old_path.resolve())
+    )
+    with old_path.open("a", encoding="utf-8") as fh:
+        fh.write(
+            json.dumps(
+                {
+                    "type": "continued-in",
+                    "sessionId": old_sid,
+                    "continuedInSessionId": other_sid,
+                }
+            )
+            + "\n"
+        )
+    wrong_path = _transcript(root, wrong_sid, cwd)
+
+    with pytest.raises(RemoteError, match="shares its cwd"):
+        await _receipt(
+            client=claude_client,
+            pid="first",
+            token="one",
+            session_id=wrong_sid,
+            transcript_path=str(wrong_path),
+        )

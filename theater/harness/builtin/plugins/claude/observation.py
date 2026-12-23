@@ -29,6 +29,7 @@ from .callbacks import (
     operator_candidate_admitter,
     receipt_validator,
     screen_classifier,
+    session_continuation_prover,
     source_factory,
     transcript_candidates,
 )
@@ -95,6 +96,7 @@ OBSERVATION = ObservationManifest(
         stream_floor=file_stream_floor,
         transcript_candidates=transcript_candidates,
         receipt_validator=receipt_validator,
+        session_continuation_prover=session_continuation_prover,
         operator_candidate_admitter=operator_candidate_admitter,
     ),
     trajectory_capabilities=ClaudeCodeObserver.trajectory_capabilities,
@@ -114,6 +116,7 @@ def observation_for(root: Path) -> ObservationManifest:
             stream_floor=file_stream_floor,
             transcript_candidates=partial(transcript_candidates, root=root),
             receipt_validator=partial(receipt_validator, root=root),
+            session_continuation_prover=partial(session_continuation_prover, root=root),
             operator_candidate_admitter=partial(operator_candidate_admitter, root=root),
         ),
     )

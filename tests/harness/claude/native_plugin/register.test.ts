@@ -278,4 +278,65 @@ describe('register', () => {
     expect(all).toContain('"active_turn_id":"t9"')
     expect(all).toContain('"state":"active"')
   })
+
+  test('claude.rebind adopts a continued session when journal operations are empty', async ($, on) => {
+    const seed = JSON.stringify({
+      session_id: SESSION,
+      generation: 1,
+      revision: 2,
+      active: 't0',
+      terminal: 't0',
+      operations: {},
+    })
+    const w = world(on, seed)
+    w.setSession('sess-continued')
+    w.replies.push(requestReply({
+      type: 'request',
+      id: 'r-rebind',
+      method: 'claude.rebind',
+      deadline_ms: 1e15,
+      params: { from_session_id: SESSION, session_id: 'sess-continued', generation: 2 },
+    }))
+    await start($, w)
+    await w.clock.advance(100)
+    const journal = JSON.parse(w.files[JOURNAL]) as { session_id: string; active: string | null }
+    expect(journal.session_id).toBe('sess-continued')
+    expect(journal.active).toBeNull()
+    const all = w.fetches.join('\n')
+    expect(all).toContain('"session_id":"sess-continued"')
+    expect(all).toContain('"state":"idle"')
+  })
+
+  test('claude.rebind refuses while unacknowledged operations remain in the journal', async ($, on) => {
+    const seed = JSON.stringify({
+      session_id: SESSION,
+      generation: 1,
+      revision: 2,
+      active: null,
+      terminal: 't0',
+      operations: {
+        op0: {
+          turn_id: 't0',
+          outcome: {
+            session_id: SESSION, turn_id: 't0', terminal: 'completed',
+            result: 'ok', completed_at: 1,
+          },
+        },
+      },
+    })
+    const w = world(on, seed)
+    w.setSession('sess-continued')
+    w.replies.push(requestReply({
+      type: 'request',
+      id: 'r-rebind',
+      method: 'claude.rebind',
+      deadline_ms: 1e15,
+      params: { from_session_id: SESSION, session_id: 'sess-continued', generation: 2 },
+    }))
+    await start($, w)
+    await w.clock.advance(100)
+    const journal = JSON.parse(w.files[JOURNAL]) as { session_id: string }
+    expect(journal.session_id).toBe(SESSION)
+    expect(w.fetches.join('\n')).toContain('"code":"native_request_failed"')
+  })
 })

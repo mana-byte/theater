@@ -6,6 +6,7 @@ from theater.harness.contracts.callbacks import (
     OperatorCandidateContext,
     ReceiptValidationContext,
     ScreenContext,
+    SessionContinuationContext,
     TranscriptCandidatesContext,
 )
 from theater.harness.contracts.context import ParticipantObservationContext
@@ -36,6 +37,14 @@ def receipt_validator(context: ReceiptValidationContext, *, root=None) -> Transc
         payload=context.payload,
         cwd=context.cwd,
         expected_session_id=context.expected_session_id,
+    )
+
+
+def session_continuation_prover(context: SessionContinuationContext, *, root=None) -> bool:
+    return ClaudeCodeObserver(root=root).proves_session_continuation(
+        current_location=context.current_location,
+        current_session_id=context.current_session_id,
+        next_session_id=context.next_session_id,
     )
 
 

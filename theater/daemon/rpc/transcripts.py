@@ -86,6 +86,7 @@ def _reject_cross_participant_receipt(
 def _reject_unbound_same_cwd_receipt(
     daemon,
     *,
+    observer,
     participant_id: str,
     harness: str,
     participant_session_id: str | None,
@@ -110,6 +111,14 @@ def _reject_unbound_same_cwd_receipt(
             continue
         if session_id == participant_session_id or same_location(
             participant_location, transcript_location
+        ):
+            return
+        if is_trusted_provenance(
+            participant.session_correlation
+        ) and observer.proves_session_continuation(
+            current_location=participant_location,
+            current_session_id=participant_session_id,
+            next_session_id=session_id,
         ):
             return
         raise BadRequest(
@@ -208,6 +217,7 @@ async def _transcript_receipt(daemon, params: dict) -> dict:
     )
     _reject_unbound_same_cwd_receipt(
         daemon,
+        observer=observer,
         participant_id=pid,
         harness=participant.harness,
         participant_session_id=participant.session_id,

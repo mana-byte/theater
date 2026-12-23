@@ -331,6 +331,9 @@ def test_claude_manual_mode_agents_footer_classifies_as_prompt():
         "⏸ plan mode on (shift+tab to cycle) · ← 1 agent",
         "⏵⏵ bypass permissions on (shift+tab to cycle) · ← 2 agents"
         "  new task? /clear to save 33k tokens",
+        "⏵⏵ auto mode on (shift+tab to cycle) · ← 2 agents · PR #7711",
+        "⏵⏵ auto mode on · 1 shell · ← 2 agents · ↓ to manage",
+        "⏵⏵ auto mode on · 2 shells · PR #42 · ↓ to manage",
     ],
 )
 def test_claude_mode_line_footer_family_classifies_as_prompt(footer):
@@ -350,6 +353,8 @@ def test_claude_mode_line_footer_family_classifies_as_prompt(footer):
         CLAUDE_IDLE_TASK_FOOTER.replace("shift+tab to cycle", "escape to stop"),
         CLAUDE_IDLE_TASK_FOOTER + " trailing prose",
         "Quoted: " + CLAUDE_IDLE_TASK_FOOTER,
+        "⏵⏵ auto mode on (shift+tab to cycle) · ← 2 agents · PR #7711 trailing",
+        "⏸ auto mode on · 1 shell · ← 2 agents · ↓ to manage",
     ],
 )
 def test_claude_partial_or_unproved_task_footer_is_not_a_prompt(footer):

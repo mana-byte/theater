@@ -329,6 +329,43 @@ class ClaudeIdentity:
     def session_id(self, transcript: Path) -> str | None:
         return transcript.stem or None
 
+    def proves_session_continuation(
+        self,
+        *,
+        current_location: str | None,
+        current_session_id: str | None,
+        next_session_id: str,
+    ) -> bool:
+        """Return True when the current Claude JSONL ends with a matching continued-in link."""
+        if (
+            not current_location
+            or not current_session_id
+            or not next_session_id
+            or current_session_id == next_session_id
+            or not isinstance(self.root, Path)
+        ):
+            return False
+        domain = self.root.expanduser().resolve(strict=False)
+        candidate = _materialized_candidate(
+            domain, Path(current_location).expanduser(), current_session_id
+        )
+        if candidate is None:
+            return False
+        try:
+            suffix = _resume_cwd_suffix(candidate, current_session_id)
+        except BadRequest:
+            return False
+        for raw in reversed(_complete_suffix_lines(suffix)):
+            record = _json_record(raw)
+            if (
+                record is not None
+                and record.get("type") == "continued-in"
+                and record.get("sessionId") == current_session_id
+                and record.get("continuedInSessionId") == next_session_id
+            ):
+                return True
+        return False
+
     def validate_transcript_receipt(
         self,
         *,

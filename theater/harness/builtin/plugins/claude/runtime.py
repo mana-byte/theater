@@ -139,10 +139,27 @@ class ClaudeRuntime(HarnessRuntime):
         assert self._snapshot is not None
         expected = native_session_id or self.native_session_id
         actual = self._snapshot.session_id
-        if expected is not None and expected != actual:
-            raise ValueError("Claude frontend attached a different native session")
-        if not self._trusted(self._snapshot.current_session_id):
+        current = self._snapshot.current_session_id
+        if not self._trusted(current):
             raise ValueError("Claude frontend does not match the daemon's trusted session")
+        if expected is not None and expected != actual:
+            if actual != current:
+                raise ValueError("Claude frontend attached a different native session")
+        elif current != actual:
+            rebound = await self.peer.request(
+                "claude.rebind",
+                {
+                    "from_session_id": actual,
+                    "session_id": current,
+                    "generation": self._snapshot.generation,
+                },
+                timeout=CONTROL_TIMEOUT_SECONDS,
+            )
+            self._accept_snapshot(rebound)
+            assert self._snapshot is not None
+            actual = self._snapshot.session_id
+            if actual != current or self._snapshot.current_session_id != current:
+                raise ValueError("Claude frontend did not rebind to the daemon's trusted session")
         self.native_session_id = actual
         return RuntimeBinding(
             participant_id=self.context.participant_id,

@@ -486,6 +486,8 @@ class HybridSource(Source):
         return batch
 
     async def probe_identity_loss(self) -> IdentityLossEvidence | None:
+        if self._live_healthy and self._live_health.snapshot().state is ChannelHealthState.HEALTHY:
+            return None
         return await self._durable.probe_identity_loss()
 
     def commit_attachment(self) -> None:
