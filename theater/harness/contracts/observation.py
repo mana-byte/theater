@@ -185,6 +185,16 @@ class HarnessObserver(ABC):
             is not HarnessObserver.validate_transcript_receipt
         )
 
+    def proves_session_continuation(
+        self,
+        *,
+        current_location: str | None,
+        current_session_id: str | None,
+        next_session_id: str,
+    ) -> bool:
+        """Whether the current trusted transcript explicitly proves continuation."""
+        return False
+
     def admit_operator_candidate(
         self,
         *,

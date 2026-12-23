@@ -66,6 +66,15 @@ class _Peer(RuntimeFrontendConnection):
             return dict(self.state)
         if method == "claude.ack":
             return {}
+        if method == "claude.rebind":
+            self.state.update(
+                session_id=params["session_id"],
+                current_session_id=params["session_id"],
+                revision=self.state["revision"] + 1,
+                state="idle",
+                error=None,
+            )
+            return dict(self.state)
         return {
             "operation_id": params["operation_id"],
             "session_id": "s",
@@ -259,3 +268,63 @@ async def test_live_source_reports_the_active_native_turn_only_when_connected(ru
     assert native.source.active_native_turn_id() == "turn-1"
     peer._closed = True
     assert native.source.active_native_turn_id() is None
+
+
+async def test_reconnect_rebinds_journal_when_daemon_trusts_continued_session():
+    peer = _Peer()
+    peer.state.update(
+        session_id="old-session",
+        current_session_id="new-session",
+        state="unknown",
+        error="native session changed; resume through Theater to bind a new scope",
+    )
+    native = ClaudeRuntime(
+        RuntimeContext(
+            participant_id="p",
+            cwd="/tmp",
+            io=FakeRuntimeIO(FakeRuntimeState("p")),
+            backend_generation=1,
+            native_session_id="old-session",
+            frontend=peer,
+            trusted_session_id_provider=lambda: "new-session",
+        )
+    )
+    try:
+        binding = await native.open_session(mode=SessionOpenMode.RECONNECT)
+        assert binding.native_session_id == "new-session"
+        assert native.current_snapshot().health is ConnectionHealth.CONNECTED
+        assert any(
+            method == "claude.rebind"
+            and params
+            == {"from_session_id": "old-session", "session_id": "new-session", "generation": 1}
+            for method, params in peer.calls
+        )
+    finally:
+        await native.aclose()
+
+
+async def test_reconnect_refuses_rebind_for_untrusted_session():
+    peer = _Peer()
+    peer.state.update(
+        session_id="old-session",
+        current_session_id="untrusted-session",
+        state="unknown",
+        error="native session changed",
+    )
+    native = ClaudeRuntime(
+        RuntimeContext(
+            participant_id="p",
+            cwd="/tmp",
+            io=FakeRuntimeIO(FakeRuntimeState("p")),
+            backend_generation=1,
+            native_session_id="old-session",
+            frontend=peer,
+            trusted_session_id_provider=lambda: "old-session",
+        )
+    )
+    try:
+        with pytest.raises(ValueError, match="trusted session"):
+            await native.open_session(mode=SessionOpenMode.RECONNECT)
+        assert not any(method == "claude.rebind" for method, _ in peer.calls)
+    finally:
+        await native.aclose()

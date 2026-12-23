@@ -14,7 +14,7 @@ from theater.harness.contracts.runtime import (
     ResultCompleteness,
     ResultProvenance,
 )
-from theater.harness.contracts.source import Batch, Source
+from theater.harness.contracts.source import Batch, IdentityLossEvidence, Source
 
 LIVE = ChannelDeclaration(id="codex-live", kind=ChannelKind.LIVE)
 
@@ -38,10 +38,13 @@ class ScriptedSource(Source):
         *batches: Batch,
         live_delay: float = 0.0,
         fail_reads: bool = False,
+        identity_loss_evidence: IdentityLossEvidence | None = None,
     ) -> None:
         self.batches = list(batches)
         self.live_delay = live_delay
         self.fail_reads = fail_reads
+        self.identity_loss_evidence = identity_loss_evidence
+        self.probe_calls = 0
         self.closed = False
         self.acked = False
         self.rolled_back = False
@@ -57,6 +60,10 @@ class ScriptedSource(Source):
 
     async def refresh(self) -> Batch:
         return self.batches.pop(0) if self.batches else Batch()
+
+    async def probe_identity_loss(self) -> IdentityLossEvidence | None:
+        self.probe_calls += 1
+        return self.identity_loss_evidence
 
     def source_checkpoint(self) -> str | None:
         return self.checkpoint

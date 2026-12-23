@@ -15,6 +15,7 @@ from theater.harness.contracts.callbacks import (
     ResumeContext,
     ResumePreflightContext,
     ScreenContext,
+    SessionContinuationContext,
     StreamFloorContext,
     TranscriptCandidatesContext,
 )
@@ -200,6 +201,33 @@ class ManifestHarnessObserver(HarnessObserver):
     @property
     def supports_transcript_receipts(self) -> bool:
         return self._identity.receipt_validator is not None
+
+    def proves_session_continuation(
+        self,
+        *,
+        current_location: str | None,
+        current_session_id: str | None,
+        next_session_id: str,
+    ) -> bool:
+        callback = self._identity.session_continuation_prover
+        if callback is None:
+            return super().proves_session_continuation(
+                current_location=current_location,
+                current_session_id=current_session_id,
+                next_session_id=next_session_id,
+            )
+        result = callback(
+            SessionContinuationContext(
+                current_location=current_location,
+                current_session_id=current_session_id,
+                next_session_id=next_session_id,
+            )
+        )
+        if type(result) is not bool:
+            raise TypeError(
+                f"session continuation prover must return bool, got {type(result).__name__}"
+            )
+        return result
 
     def admit_operator_candidate(
         self,

@@ -21,7 +21,7 @@ from theater.harness.contracts.runtime import (
     NativeTurnTerminal,
     ResultCompleteness,
 )
-from theater.harness.contracts.source import Batch, Source
+from theater.harness.contracts.source import Batch, IdentityLossEvidence, Source
 from theater.harness.contracts.trajectory import TrajectoryFact
 from theater.models import Status
 from theater.trajectory.enums import TrajectoryKind, TrajectoryStatus
@@ -651,3 +651,32 @@ async def test_refresh_rotation_attach_keeps_read_at():
     await source.read()
 
     assert (await source.refresh()).read_at == 12.5
+
+
+async def test_healthy_live_channel_suppresses_durable_identity_loss_probe():
+    evidence = IdentityLossEvidence(location="/tmp/other.jsonl", session_id="other")
+    durable = ScriptedSource(identity_loss_evidence=evidence)
+    live = ScriptedSource(Batch(status=Status.WORKING))
+    source = hybrid(durable, live)
+
+    # Before the live channel has reported healthy (STARTING), durable probing still runs.
+    assert await source.probe_identity_loss() == evidence
+    assert durable.probe_calls == 1
+
+    # Once live is healthy, heuristic same-cwd files must not quarantine this participant.
+    await source.read()
+    assert await source.probe_identity_loss() is None
+    assert durable.probe_calls == 1
+
+
+async def test_degraded_live_channel_resumes_durable_identity_loss_probe():
+    evidence = IdentityLossEvidence(location="/tmp/other.jsonl", session_id="other")
+    durable = ScriptedSource(identity_loss_evidence=evidence)
+    live = ScriptedSource(Batch(status=Status.WORKING), Batch(error_code="live_lost"))
+    source = hybrid(durable, live)
+
+    await source.read()
+    assert await source.probe_identity_loss() is None
+
+    await source.read()
+    assert await source.probe_identity_loss() == evidence

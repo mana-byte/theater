@@ -255,6 +255,26 @@ async function handle($: EngineInterface, request: Request): Promise<object> {
     await persist($)
     return { acknowledged: true }
   }
+  if (request.method === 'claude.rebind') {
+    const current = await $.session.id()
+    if (
+      params.from_session_id !== journal.session_id
+      || params.generation !== journal.generation
+      || !identifier(params.session_id)
+      || params.session_id !== current
+    ) {
+      throw Error('native session rebind does not match current session')
+    }
+    if (Object.keys(journal.operations).length > 0) {
+      throw Error('native evidence buffer must drain before rebinding session')
+    }
+    journal.session_id = current
+    journal.active = active
+    journal.terminal = null
+    journal.revision++
+    await persist($)
+    return snapshot($)
+  }
   if (!identifier(params.operation_id)) throw Error('invalid operation id')
   const current = await $.session.id()
   const stale = params.session_id !== journal.session_id

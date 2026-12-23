@@ -17,6 +17,7 @@ def validate_runtime_binding(
     generation: int,
     *,
     require_native_session: bool = True,
+    allowed_native_session_id: str | None = None,
 ) -> None:
     """Reject a runtime's returned binding unless it names the exact durable route."""
     durable = store.get_runtime_binding(participant_id)
@@ -58,7 +59,7 @@ def validate_runtime_binding(
     if (
         durable.native_session_id is not None
         and binding.native_session_id is not None
-        and binding.native_session_id != durable.native_session_id
+        and binding.native_session_id not in {durable.native_session_id, allowed_native_session_id}
     ):
         raise TheaterError(
             f"runtime for {participant_id!r} returned native session "
@@ -90,9 +91,17 @@ def bind_runtime_identity(
     participant_id: str,
     binding: RuntimeBinding,
     generation: int,
+    *,
+    allowed_native_session_id: str | None = None,
 ) -> None:
     """Persist one generation's non-null native identity before activation."""
-    validate_runtime_binding(store, participant_id, binding, generation)
+    validate_runtime_binding(
+        store,
+        participant_id,
+        binding,
+        generation,
+        allowed_native_session_id=allowed_native_session_id,
+    )
     assert binding.native_session_id is not None
     updated = store.bind_runtime_and_participant_identity(
         participant_id,

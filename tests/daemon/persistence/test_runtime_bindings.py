@@ -221,3 +221,29 @@ def test_binding_rejects_malformed_or_oversized_launch_policy(store: Store) -> N
             make_binding(compatibility_policy="x" * (HARNESS_RUNTIME_POLICY_MAX_CHARS + 1))
         )
     assert store.get_runtime_binding("p1") is None
+
+
+def test_bind_runtime_identity_allows_only_trusted_session_rotation(store: Store) -> None:
+    participant = Participant(id="p1", harness="claude", tier=Tier.SPAWNED, cwd="/tmp")
+    store.upsert_participant(participant)
+    store.upsert_runtime_binding(make_binding(harness="claude"))
+    store.bind_runtime_identity(
+        "p1", backend_generation=1, native_session_id="old-session", updated_at=100.0
+    )
+    rotated = RuntimeBinding(
+        participant_id="p1",
+        backend_generation=1,
+        wiring=RuntimeWiring.NATIVE,
+        lifecycle=RuntimeLifecyclePhase.ATTACHED,
+        endpoint="unix:///tmp/private.sock",
+        native_session_id="new-session",
+    )
+
+    with pytest.raises(TheaterError, match="not the durable session"):
+        bind_runtime_identity(store, "p1", rotated, 1)
+    assert store.get_runtime_binding("p1").native_session_id == "old-session"
+
+    bind_runtime_identity(store, "p1", rotated, 1, allowed_native_session_id="new-session")
+    assert store.get_runtime_binding("p1").native_session_id == "new-session"
+    persisted = store.get_participant("p1")
+    assert persisted is not None and persisted.session_id == "new-session"

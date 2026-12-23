@@ -728,6 +728,7 @@ def _validate_identity(name: str, observation: ObservationManifest) -> None:
         ("stream_floor", "observation.identity.stream_floor"),
         ("transcript_candidates", "observation.identity.transcript_candidates"),
         ("receipt_validator", "observation.identity.receipt_validator"),
+        ("session_continuation_prover", "observation.identity.session_continuation_prover"),
         ("operator_candidate_admitter", "observation.identity.operator_candidate_admitter"),
     ):
         callback = getattr(identity, field)

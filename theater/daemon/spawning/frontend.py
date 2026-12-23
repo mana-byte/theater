@@ -169,12 +169,14 @@ class _FrontendListener:
 
     async def _cache_session(self, instance, opened_binding: RuntimeBinding):
         participant_id = self.config.participant.id
+        trusted_session = _trusted_session_id(self.services.store, participant_id)
         validate_runtime_binding(
             self.services.store,
             participant_id,
             opened_binding,
             self.config.generation,
             require_native_session=False,
+            allowed_native_session_id=trusted_session,
         )
         if opened_binding.native_session_id is not None:
             snapshot = await instance.snapshot()
@@ -191,6 +193,7 @@ class _FrontendListener:
                     participant_id,
                     opened_binding,
                     self.config.generation,
+                    allowed_native_session_id=trusted_session,
                 )
             if not self.services.runtime_manager.record_snapshot(
                 participant_id, instance, snapshot

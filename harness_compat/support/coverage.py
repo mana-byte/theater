@@ -265,6 +265,10 @@ COVERAGE: Mapping[str, Coverage] = _merge(
         "IdentityManifest.operator_candidate_admitter",
     ),
     _exempt(
+        "in-session continuation forks are CLI-triggered and unit-tested against recorded records",
+        "IdentityManifest.session_continuation_prover",
+    ),
+    _exempt(
         "timing and usage are accounting facts: the live suite has no oracle independent of the "
         "plugin's own parser, and the parsers are unit-tested against recorded transcripts",
         "ChannelCapability.signal=TIMING",

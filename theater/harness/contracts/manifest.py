@@ -24,6 +24,7 @@ from theater.harness.contracts.callbacks import (
     ResumePlanner,
     ResumePreflight,
     ScreenClassifier,
+    SessionContinuationProver,
     SourceFactory,
     StreamFloorReader,
     TranscriptCandidatesReader,
@@ -146,6 +147,7 @@ class IdentityManifest:
     stream_floor: StreamFloorReader | None = None
     transcript_candidates: TranscriptCandidatesReader | None = None
     receipt_validator: ReceiptValidator | None = None
+    session_continuation_prover: SessionContinuationProver | None = None
     operator_candidate_admitter: OperatorCandidateAdmitter | None = None
 
 

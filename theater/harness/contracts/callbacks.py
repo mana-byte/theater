@@ -111,6 +111,15 @@ class ReceiptValidationContext:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionContinuationContext:
+    """Trusted current transcript facts plus a candidate successor session id."""
+
+    current_location: str | None
+    current_session_id: str | None
+    next_session_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class OperatorCandidateContext:
     """One operator-selected transcript candidate to validate."""
 
@@ -353,6 +362,12 @@ class ReceiptValidator(Protocol):
     def __call__(self, context: ReceiptValidationContext) -> TranscriptCandidate: ...
 
 
+class SessionContinuationProver(Protocol):
+    """Return whether the current transcript explicitly proves continuation into next_session_id."""
+
+    def __call__(self, context: SessionContinuationContext) -> bool: ...
+
+
 class OperatorCandidateAdmitter(Protocol):
     """Validate one operator-selected transcript candidate."""
 
@@ -428,6 +443,8 @@ __all__ = [
     "ResumePreflightContext",
     "ScreenClassifier",
     "ScreenContext",
+    "SessionContinuationContext",
+    "SessionContinuationProver",
     "SourceFactory",
     "StreamFloorContext",
     "StreamFloorReader",
