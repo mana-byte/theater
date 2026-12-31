@@ -71,6 +71,19 @@ class MenuActions(_AppBase):
         items = [
             self._menu_spawn(),
             self._menu_programs(),
+            *(
+                [
+                    MenuItem(
+                        "resume_group",
+                        "Resume group",
+                        "bring back all dormant sessions in this group",
+                        run=partial(self.resume_dormant_group, origin[1]),
+                        shortcut="⏎",
+                    )
+                ]
+                if origin is not None and self.has_dormant_in_group_tree(origin)
+                else []
+            ),
             MenuItem(
                 "resume",
                 "Resume",
@@ -198,7 +211,11 @@ class MenuActions(_AppBase):
             self._menu_resume = Loaded(state="failed", note="could not read the dead sessions")
         else:
             self._menu_resume = Loaded(
-                tuple(self._menu_dead(candidate) for candidate in discovery.candidates),
+                tuple(
+                    self._menu_dead(candidate)
+                    for candidate in discovery.candidates
+                    if candidate.participant_id not in self._dormant.sessions
+                ),
                 note="no dead session to resume",
             )
         self._menu_loaded("resume")

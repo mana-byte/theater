@@ -82,6 +82,7 @@ def separator_label(
     count: int | None = 0,
     collapsed: bool = False,
     status: str | None = None,
+    dormant_count: int = 0,
     frame: int = 0,
     is_first_root: bool = False,
     overlay: Mapping[LeafCell, OverlayGlyph] | None = None,
@@ -99,7 +100,20 @@ def separator_label(
             else [(separator_chevron(collapsed), SEPARATOR_STYLE)]
         ),
         (name.upper(), SEPARATOR_STYLE),
-        *([] if count is None else [(f" · {count}", "$text dim")]),
+        *(
+            []
+            if count is None
+            else [
+                (
+                    f" · {dormant_count} dormant · ⏎ resume"
+                    if dormant_count and dormant_count == count
+                    else f" · {count} · {dormant_count} dormant · ⏎ resume"
+                    if dormant_count
+                    else f" · {count}",
+                    "$text dim",
+                )
+            ]
+        ),
     ]
     row3: list = [(separator_prefix(prefix), "$text dim")]
     rows = [

@@ -47,6 +47,10 @@ class StagingActions(_AppBase):
         if self._usage_panel.in_footer:
             self._toggle_usage_detailed()
             return
+        key = self.query_one(ParticipantTree).selected_key
+        if key is not None and key[0] == "d":
+            self.resume_dormant_group(key[1])
+            return
         await self._presentation_queue.run("toggle", self._stage_request("toggle"))
 
     def _stage_request(self, mode: str) -> Callable[[], Awaitable[None]]:
@@ -64,8 +68,15 @@ class StagingActions(_AppBase):
         if mode == "focus" and self._trajectory_has_focus():
             return
         key = self.query_one(ParticipantTree).selected_key
+        if key is not None and key[0] == "d":
+            if mode == "toggle":
+                self.resume_dormant_group(key[1])
+            return
         if mode == "toggle" and key is not None and key[0] == "s":
-            self.toggle_separator(key[1])  # Enter folds a section rather than staging
+            if self.has_dormant_in_group_tree(key):
+                self.resume_dormant_group(key[1])
+            else:
+                self.toggle_separator(key[1])  # Enter folds a section rather than staging
             return
         self._submit_presentation(mode, self._stage_request(mode))
 

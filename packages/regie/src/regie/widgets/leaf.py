@@ -408,7 +408,7 @@ class AgentLeaf(MarqueeMixin, WipeMixin):
     def _sync_timer(self) -> None:
         """Tick while something on the row turns: the working spinner or the waiting arc."""
         if (
-            self._node.get("status") == "working"
+            self._node.get("status") in {"working", "resuming"}
             or self._waiting is not None
             or "working" in (self._node.get("hidden_states") or {})
         ):

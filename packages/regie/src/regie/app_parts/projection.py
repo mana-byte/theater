@@ -200,6 +200,7 @@ class ProjectionSync(_AppBase):
     def _show_projection(self, projection: StateProjection) -> None:
         if not self._view_active:
             return
+        self._sync_dormant_state(projection)
         stage_reasons = {
             participant.participant_id: eligibility.reason
             for participant in projection.participants.values()
@@ -272,6 +273,8 @@ class ProjectionSync(_AppBase):
                 else None
             ),
             tuple(tuple(sorted(row.items())) for row in unmanaged),
+            tuple(sorted(self._dormant.sessions.items())),
+            tuple(sorted(self._dormant.resuming_ids)),
         )
         rows_unchanged = fingerprint == self._projection_fingerprint
         self._projection_fingerprint = fingerprint
@@ -292,6 +295,8 @@ class ProjectionSync(_AppBase):
                 pending_spawn=self._pending_spawn,
                 unmanaged=unmanaged,
                 marks=marks,
+                dormant=self._dormant.sessions,
+                resuming_ids=self._dormant.resuming_ids,
             )
             self._navigation.select(selected)
             self.call_after_refresh(self._sync_ambience)  # rows changed: so did the free band

@@ -38,19 +38,22 @@ def capability() -> dict[str, object]:
 def make_participant(
     participant_id: str,
     *,
-    name: str,
+    name: str | None,
     status: str = "idle",
     cwd: str | None = None,
     description: str | None = None,
     parent_id: str | None = None,
     trusted_identity: dict[str, str] | None = None,
     transcript_identity: dict[str, str | None] | None = None,
+    harness: str = "codex",
+    resume_state: str | None = None,
+    termination_reason: str | None = None,
 ) -> Participant:
     return Participant.from_wire(
         {
             "participant_id": participant_id,
             "origin": "spawned",
-            "harness": "codex",
+            "harness": harness,
             "status": status,
             "owner": {"kind": "local_operator", "revision": 1},
             "name": name,
@@ -79,6 +82,8 @@ def make_participant(
             },
             "trusted_identity": trusted_identity,
             "transcript_identity": transcript_identity,
+            "resume_state": resume_state,
+            "termination_reason": termination_reason,
         }
     )
 
@@ -330,6 +335,8 @@ class _Participants:
         self.dead_rows: tuple[PublicResumeCandidate, ...] = ()
         self.renames: list[dict[str, object]] = []
         self.rename_error: FrontendResponseError | None = None
+        self.records: dict[str, Participant] = {}
+        self.get_calls: list[str] = []
 
     async def terminate(self, participant_id: str, *, idempotency_key: str) -> object:
         self.terminated.append(participant_id)
@@ -351,6 +358,22 @@ class _Participants:
             raise self.rename_error
         return SimpleNamespace(value=SimpleNamespace(participant_id=participant_id))
 
+    async def get(self, participant_id: str) -> object:
+        self.get_calls.append(participant_id)
+        record = self.records.get(participant_id)
+        if record is None:
+            from theater.frontend import ErrorValue
+            from theater.frontend.dto import Response
+
+            raise FrontendResponseError(
+                Response(
+                    request_id=1,
+                    ok=False,
+                    error=ErrorValue("not_found", f"no participant {participant_id!r}"),
+                )
+            )
+        return SimpleNamespace(value=record)
+
     async def spawn(
         self,
         harness: str,
@@ -360,10 +383,11 @@ class _Participants:
         idempotency_key: str,
         cwd: str | None = None,
         resume: str | None = None,
+        name: str | None = None,
     ) -> object:
         self.spawned.append((harness, prompt, approval))
         self.spawn_options.append(
-            {"cwd": cwd, "resume": resume, "idempotency_key": idempotency_key}
+            {"cwd": cwd, "resume": resume, "name": name, "idempotency_key": idempotency_key}
         )
         return accepted("participant-spawned")
 

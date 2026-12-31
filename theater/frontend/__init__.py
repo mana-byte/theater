@@ -4,6 +4,10 @@ The package is intentionally connect-only.  Importing it must never start a
 daemon, terminal provider, or user interface.
 """
 
+from theater.constants.daemon import (
+    TERMINAL_RUNTIME_RESTART_TERMINATION_REASON,
+    TMUX_RESTART_TERMINATION_REASON,
+)
 from theater.constants.harness import HARNESS_COMPAT_SANDBOX_ENV as SANDBOX_ENV
 from theater.frontend._results import (
     AcceptedOperation,
@@ -78,7 +82,13 @@ from theater.frontend.transport import (
     TransportStateError,
 )
 
+#: Termination reasons Theater sets when the host or terminal runtime restarted unexpectedly.
+RESTART_TERMINATION_REASONS: frozenset[str] = frozenset(
+    {TMUX_RESTART_TERMINATION_REASON, TERMINAL_RUNTIME_RESTART_TERMINATION_REASON}
+)
+
 __all__ = [
+    "RESTART_TERMINATION_REASONS",
     "SANDBOX_ENV",
     "AcceptedOperation",
     "CallbackHandler",

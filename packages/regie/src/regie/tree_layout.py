@@ -13,7 +13,7 @@ from __future__ import annotations
 import json
 import re
 import secrets
-from collections.abc import Collection
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -31,6 +31,8 @@ class TreeLayout:
     groups: dict[str, LayoutGroup] = field(default_factory=dict)
     #: Participants whose children are folded away; saved only while there are any.
     folded: set[str] = field(default_factory=set)
+    #: Last known aliases for grouped participants, kept across restarts for dormant resume.
+    saved_names: dict[str, str] = field(default_factory=dict)
 
     @classmethod
     def load(cls, path: Path) -> tuple[TreeLayout, str | None]:
@@ -64,6 +66,7 @@ class TreeLayout:
             raise ValueError("unsupported or missing version")
         layout = cls(orders, groups)
         layout.folded = _folded_from_wire(value.get("folded", []))
+        layout.saved_names = _saved_names_from_wire(value.get("saved_names", {}))
         return layout
 
     def save(self, path: Path) -> None:
@@ -72,6 +75,7 @@ class TreeLayout:
             "orders": self.orders,
             "groups": self.groups,
             **({"folded": sorted(self.folded)} if self.folded else {}),
+            **({"saved_names": self.saved_names} if self.saved_names else {}),
         }
         atomic_write(
             path,
@@ -157,6 +161,8 @@ class TreeLayout:
             entries.append(item_id)
         else:
             entries.insert(min(index, len(entries)), item_id)
+        if container_key not in self.groups:
+            self.saved_names.pop(item_id, None)
         return True
 
     def unplace(self, item_id: str) -> str | None:
@@ -165,6 +171,7 @@ class TreeLayout:
         if container is None:
             return None
         self.orders[container] = [entry for entry in self.orders[container] if entry != item_id]
+        self.saved_names.pop(item_id, None)
         return container
 
     def create_group(
@@ -202,20 +209,163 @@ class TreeLayout:
             record["collapsed"] = True
         return True
 
-    def delete_group(self, group_id: str) -> bool:
-        """Delete a group: rows return to their default containers, subgroups move up."""
-        if self.groups.pop(group_id, None) is None:
+    def delete_group(
+        self,
+        group_id: str,
+        *,
+        live_ids: Collection[str] | None = None,
+        dormant_ids: Collection[str] | None = None,
+    ) -> bool:
+        """Delete a group: rows return to default containers, live subgroups move up.
+
+        When deleting a group tree that contains dormant sessions, descendant subgroups
+        with no live members are deleted with it so dismissing a dormant tree takes one action.
+        """
+        if group_id not in self.groups:
             return False
+        drop_subgroups: set[str] = set()
+        if live_ids is not None and dormant_ids:
+            dormant = set(dormant_ids)
+            if any(m in dormant for m in self.group_member_ids(group_id)):
+                living = set(live_ids)
+                for candidate in self.group_tree_ids(group_id)[1:]:
+                    if not any(m in living for m in self.group_member_ids(candidate)):
+                        drop_subgroups.add(candidate)
+        self.groups.pop(group_id, None)
         parent_key = self.container_of(group_id) or ""
         parent = self.orders.get(parent_key, [])
         index = parent.index(group_id) if group_id in parent else len(parent)
         self.orders[parent_key] = [entry for entry in parent if entry != group_id]
         members = self.orders.pop(group_id, [])
-        # Subgroups lose their container with the group: re-home them where it stood.
-        subgroups = [member for member in members if member in self.groups]
+        for member in members:
+            if member not in self.groups:
+                self.saved_names.pop(member, None)
+        for sub_id in drop_subgroups:
+            self.groups.pop(sub_id, None)
+            for member in self.orders.pop(sub_id, []):
+                if member not in self.groups:
+                    self.saved_names.pop(member, None)
+        # Subgroups lose their container with the group: re-home live ones where it stood.
+        subgroups = [
+            member for member in members if member in self.groups and member not in drop_subgroups
+        ]
         for offset, subgroup in enumerate(subgroups):
             self.orders[parent_key].insert(index + offset, subgroup)
         return True
+
+    def root_group_of(self, item_id: str) -> str | None:
+        """Outermost layout group owning *item_id* (group or member), or None."""
+        current = item_id if item_id in self.groups else self.container_of(item_id)
+        if current is None or current not in self.groups:
+            return None
+        visited = {current}
+        while (parent := self.container_of(current)) in self.groups and parent not in visited:
+            assert parent is not None
+            visited.add(parent)
+            current = parent
+        return current
+
+    def group_tree_ids(self, group_id: str) -> list[str]:
+        """*group_id* followed by every nested subgroup in display order."""
+        if group_id not in self.groups:
+            return []
+        found: list[str] = []
+        seen: set[str] = set()
+
+        def visit(current: str) -> None:
+            if current in seen or current not in self.groups:
+                return
+            seen.add(current)
+            found.append(current)
+            for entry in self.orders.get(current, ()):
+                if entry in self.groups:
+                    visit(entry)
+
+        visit(group_id)
+        return found
+
+    def group_member_ids(self, group_id: str) -> list[str]:
+        """Every non-group member id across *group_id* and its subgroups, in display order."""
+        members: list[str] = []
+        seen: set[str] = set()
+        for current in self.group_tree_ids(group_id):
+            for entry in self.orders.get(current, ()):
+                if entry not in self.groups and entry not in seen:
+                    seen.add(entry)
+                    members.append(entry)
+        return members
+
+    def all_grouped_member_ids(self) -> list[str]:
+        """Every non-group member id currently filed inside any layout group."""
+        members: list[str] = []
+        seen: set[str] = set()
+        for group_id in self.groups:
+            for entry in self.orders.get(group_id, ()):
+                if entry not in self.groups and entry not in seen:
+                    seen.add(entry)
+                    members.append(entry)
+        return members
+
+    def replace_member(self, old_id: str, new_id: str) -> bool:
+        """Swap *old_id* with *new_id* in-place inside its group, preserving slot and alias."""
+        container = self.container_of(old_id)
+        if container is None or container not in self.groups:
+            return False
+        entries = self.orders.get(container)
+        if entries is None or old_id not in entries:
+            return False
+        for key, other in self.orders.items():
+            if key != container and new_id in other:
+                self.orders[key] = [entry for entry in other if entry != new_id]
+        index = entries.index(old_id)
+        if new_id in entries and new_id != old_id:
+            entries.remove(new_id)
+            index = entries.index(old_id)
+        entries[index] = new_id
+        saved = self.saved_names.pop(old_id, None)
+        if saved is not None:
+            self.saved_names[new_id] = saved
+        return True
+
+    def prune_members(self, item_ids: Collection[str]) -> bool:
+        """Remove stale member ids from every group's order and saved names."""
+        targets = set(item_ids)
+        if not targets:
+            return False
+        changed = False
+        for group_id in self.groups:
+            entries = self.orders.get(group_id)
+            if not entries:
+                continue
+            filtered = [entry for entry in entries if entry not in targets]
+            if len(filtered) != len(entries):
+                self.orders[group_id] = filtered
+                changed = True
+        for item_id in targets:
+            if self.saved_names.pop(item_id, None) is not None:
+                changed = True
+        return changed
+
+    def sync_group_names(self, live_names: Mapping[str, str | None]) -> bool:
+        """Keep saved aliases aligned with live grouped participants."""
+        grouped = set(self.all_grouped_member_ids())
+        changed = False
+        for stale in list(self.saved_names):
+            if stale not in grouped:
+                del self.saved_names[stale]
+                changed = True
+        for participant_id, name in live_names.items():
+            if participant_id not in grouped:
+                continue
+            cleaned = name.strip() if isinstance(name, str) else ""
+            if cleaned:
+                if self.saved_names.get(participant_id) != cleaned:
+                    self.saved_names[participant_id] = cleaned
+                    changed = True
+            elif participant_id in self.saved_names:
+                del self.saved_names[participant_id]
+                changed = True
+        return changed
 
     def toggle_fold(self, participant_id: str) -> bool:
         """Fold or unfold a participant's children; true when they are now folded."""
@@ -284,6 +434,22 @@ def _folded_from_wire(raw: Any) -> set[str]:
     if not isinstance(raw, list) or not all(isinstance(entry, str) and entry for entry in raw):
         raise TypeError("folded must be a list of non-empty participant ids")
     return set(raw)
+
+
+def _saved_names_from_wire(raw: Any) -> dict[str, str]:
+    if not isinstance(raw, dict):
+        raise TypeError("saved_names must be an object")
+    names: dict[str, str] = {}
+    for item_id, name in raw.items():
+        if (
+            not isinstance(item_id, str)
+            or not item_id
+            or not isinstance(name, str)
+            or not name.strip()
+        ):
+            raise TypeError("saved_names entries must map non-empty ids to non-empty names")
+        names[item_id] = name.strip()
+    return names
 
 
 def _validate_group_ownership(orders: dict[str, list[str]]) -> None:

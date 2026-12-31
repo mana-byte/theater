@@ -2,14 +2,16 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Iterable, Mapping
 from dataclasses import dataclass
 from typing import TypeGuard, cast
 
+from regie.dormant import DormantSession
 from regie.formatting import participant_label, shorten_path
 from regie.marks import MarkKind, RowMark
 from regie.tree_layout import TreeLayout
 from regie.tree_nodes import (
+    DormantNode,
     ParticipantNode,
     PendingSpawnNode,
     ProgramNode,
@@ -103,6 +105,27 @@ def _separator_node(separator_id: str, name: str, *, collapsed: bool) -> Separat
         "name": name,
         "collapsed": collapsed,
         "count": 0,
+        "children": [],
+    }
+
+
+def _dormant_node(
+    session: DormantSession,
+    *,
+    harness_icons: Mapping[str, str] | None = None,
+    resuming: bool = False,
+) -> DormantNode:
+    return {
+        "id": session.participant_id,
+        "kind": "dormant",
+        "tier": "spawned",
+        "harness": session.harness,
+        "icon": (harness_icons or {}).get(session.harness),
+        "status": "resuming" if resuming else "dormant",
+        "cwd": session.cwd,
+        "name": session.name,
+        "description": session.description,
+        "addressable": False,
         "children": [],
     }
 
@@ -212,6 +235,8 @@ def tree_for_projection(
     pending_spawn: Mapping[str, object] | None = None,
     marks: Mapping[str, RowMark] | None = None,
     programs: list[dict] | None = None,
+    dormant: Mapping[str, DormantSession] | None = None,
+    resuming_ids: Collection[str] = (),
 ) -> list[TreeNode]:
     """Adapt public participants to the presentation renderer's nested forest.
 
@@ -231,9 +256,20 @@ def tree_for_projection(
         for participant_id, item in participants.items()
     }
     program_nodes = {node["id"]: node for node in (program_node(row) for row in programs or [])}
+    resuming = set(resuming_ids)
+    dormant_nodes = {
+        participant_id: _dormant_node(
+            session,
+            harness_icons=harness_icons,
+            resuming=participant_id in resuming,
+        )
+        for participant_id, session in (dormant or {}).items()
+        if participant_id not in nodes
+    }
     builder = _ForestBuilder(
         nodes,
         program_nodes,
+        dormant_nodes,
         participant_groups(projection),
         layout or TreeLayout(),
     )
@@ -252,11 +288,13 @@ class _ForestBuilder:
         self,
         nodes: dict[str, ParticipantNode],
         program_nodes: dict[str, ProgramNode],
+        dormant_nodes: dict[str, DormantNode],
         groups: ParticipantGroups,
         layout: TreeLayout,
     ) -> None:
         self._nodes = nodes
         self._program_nodes = program_nodes
+        self._dormant_nodes = dormant_nodes
         self._groups = groups
         self._layout = layout
         self._alive = {*nodes, *program_nodes}
@@ -295,6 +333,9 @@ class _ForestBuilder:
         node = _separator_node(group_id, record["name"], collapsed=bool(record.get("collapsed")))
         hidden = _descendants(children)
         node["count"] = len(hidden)
+        dormant_count = sum(1 for item in hidden if item.get("kind") == "dormant")
+        if dormant_count:
+            node["dormant_count"] = dormant_count
         if record.get("collapsed"):
             node["folded_agents"] = hidden
             node["folded"] = [agent["id"] for agent in hidden]
@@ -304,10 +345,15 @@ class _ForestBuilder:
         return node
 
     def _build_siblings(self, container_key: str, ancestry: frozenset[str]) -> list[TreeNode]:
+        in_group = container_key in self._layout.groups
         stored = [
             entry
             for entry in self._layout.orders.get(container_key, ())
-            if (entry in self._alive or entry in self._layout.groups)
+            if (
+                entry in self._alive
+                or entry in self._layout.groups
+                or (in_group and entry in self._dormant_nodes)
+            )
             and self._stored_container.get(entry) == container_key
         ]
         present = set(stored)
@@ -329,6 +375,9 @@ class _ForestBuilder:
         program = self._program_nodes.get(item_id)
         if program is not None:
             return program.copy()
+        dormant = self._dormant_nodes.get(item_id)
+        if dormant is not None:
+            return dormant.copy()
         if item_id in self._layout.groups:
             return self._build_group(item_id, ancestry)
         return None

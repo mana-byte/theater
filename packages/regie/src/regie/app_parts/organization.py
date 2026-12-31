@@ -41,7 +41,7 @@ class TreeOrganization(_AppBase):
             key[1],
             offset,
             siblings,
-            self._active_row_ids(projection),
+            [*self._active_row_ids(projection), *self._dormant.sessions],
         ):
             return
         self._save_tree_layout()
@@ -126,6 +126,7 @@ class TreeOrganization(_AppBase):
         panes = {pane.pane_id for pane in self._unmanaged or ()}
         counts = (
             ("agent", sum(1 for member in members if member in participants)),
+            ("dormant", sum(1 for member in members if member in self._dormant.sessions)),
             ("program", sum(1 for member in members if member in panes)),
             ("subgroup", sum(1 for member in members if member in layout.groups)),
         )
@@ -149,6 +150,7 @@ class TreeOrganization(_AppBase):
                 layout.unplace(origin[1])
         elif not layout.place(origin[1], group_id):
             return  # refused (a cycle): the list already hides those targets
+        layout.sync_group_names({pid: item.name for pid, item in projection.participants.items()})
         self._save_tree_layout()
         self._show_projection(projection)
         tree = self.query_one(ParticipantTree)
@@ -218,6 +220,7 @@ class TreeOrganization(_AppBase):
                 layout.place(row_id, container, index=index)
             group_id = layout.create_group(text, container_key=container, above_id=item_id)
             layout.place(item_id, group_id)
+        layout.sync_group_names({pid: item.name for pid, item in projection.participants.items()})
         self._save_tree_layout()
         self._show_projection(projection)
         self.query_one(ParticipantTree).select_key(key)
@@ -263,11 +266,20 @@ class TreeOrganization(_AppBase):
         return key is not None and key[0] == "s"
 
     def delete_separator(self, separator_id: str) -> None:
-        """Delete a group: its rows return to their default containers."""
-        if not self._tree_layout.delete_group(separator_id):
+        """Delete a group: live rows return to default containers, dormant subtrees drop."""
+        projection = self._state.projection
+        live_ids = self._active_row_ids(projection) if projection is not None else None
+        before_members = self._tree_layout.group_member_ids(separator_id)
+        if not self._tree_layout.delete_group(
+            separator_id,
+            live_ids=live_ids,
+            dormant_ids=self._dormant.sessions,
+        ):
             return
+        still_grouped = set(self._tree_layout.all_grouped_member_ids())
+        self._clear_dormant_members([m for m in before_members if m not in still_grouped])
         self._save_tree_layout()
-        if (projection := self._state.projection) is not None:
+        if projection is not None:
             self._show_projection(projection)
 
     def rename_separator(self, separator_id: str, name: str) -> None:

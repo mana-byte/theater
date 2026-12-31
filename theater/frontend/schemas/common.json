@@ -254,6 +254,7 @@
         "trusted_identity": {"oneOf": [{"$ref": "#/$defs/jsonObject"}, {"type": "null"}]},
         "transcript_identity": {"oneOf": [{"$ref": "#/$defs/transcriptIdentity"}, {"type": "null"}]},
         "resume_state": {"type": ["string", "null"], "maxLength": 128},
+        "termination_reason": {"type": ["string", "null"], "maxLength": 128},
         "created_at": {"type": ["number", "null"]},
         "last_activity": {"type": ["number", "null"]},
         "actions": {

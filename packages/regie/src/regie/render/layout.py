@@ -114,6 +114,7 @@ def _walk(
             "menu": "m",
             "info": "i",
             "program": "u",
+            "dormant": "d",
         }.get(str(node.get("kind")), "p")
         key: Key = (kind, node.get("id", ""))
         rows.append((prefix + branch, node, key, cont_prefix, first_root))
@@ -138,6 +139,7 @@ def _labelled(
             count=int(view.get("count") or 0),
             collapsed=bool(view.get("collapsed")),
             status=view.get("folded_status"),
+            dormant_count=int(view.get("dormant_count") or 0),
             is_first_root=is_first_root,
         )
         return label, node, key, prefix, cont_prefix

@@ -274,6 +274,7 @@ class Participant:
     trusted_identity: Mapping[str, JSONValue] | None = None
     transcript_identity: TranscriptIdentity | None = None
     resume_state: str | None = None
+    termination_reason: str | None = None
     created_at: float | None = None
     last_activity: float | None = None
     actions: Mapping[str, ActionCapability] = field(default_factory=lambda: MappingProxyType({}))
@@ -326,6 +327,9 @@ class Participant:
             resume_state=string_value(
                 data.get("resume_state"), "participant.resume_state", optional=True
             ),
+            termination_reason=string_value(
+                data.get("termination_reason"), "participant.termination_reason", optional=True
+            ),
             created_at=optional_number(data.get("created_at"), "participant.created_at"),
             last_activity=optional_number(data.get("last_activity"), "participant.last_activity"),
             actions=actions,
@@ -349,6 +353,7 @@ class Participant:
                     "trusted_identity",
                     "transcript_identity",
                     "resume_state",
+                    "termination_reason",
                     "created_at",
                     "last_activity",
                     "actions",
@@ -386,6 +391,7 @@ class Participant:
                     else None
                 ),
                 "resume_state": self.resume_state,
+                "termination_reason": self.termination_reason,
                 "created_at": self.created_at,
                 "last_activity": self.last_activity,
                 "actions": {key: item.to_wire() for key, item in self.actions.items()},
