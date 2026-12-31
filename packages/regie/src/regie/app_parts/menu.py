@@ -211,7 +211,11 @@ class MenuActions(_AppBase):
             self._menu_resume = Loaded(state="failed", note="could not read the dead sessions")
         else:
             self._menu_resume = Loaded(
-                tuple(self._menu_dead(candidate) for candidate in discovery.candidates),
+                tuple(
+                    self._menu_dead(candidate)
+                    for candidate in discovery.candidates
+                    if candidate.participant_id not in self._dormant.sessions
+                ),
                 note="no dead session to resume",
             )
         self._menu_loaded("resume")

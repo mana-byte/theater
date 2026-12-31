@@ -7,9 +7,11 @@ import contextlib
 import logging
 from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field
+from typing import Literal
 from uuid import uuid4
 
 from theater.frontend import (
+    RESTART_TERMINATION_REASONS,
     AcceptedOperation,
     FrontendClient,
     FrontendClientError,
@@ -22,11 +24,12 @@ from theater.frontend import (
 
 logger = logging.getLogger("regie")
 
-#: Termination reasons Theater sets when the host/tmux runtime restarted unexpectedly.
-UNEXPECTED_TERMINATION_REASONS = frozenset({"tmux_restart", "terminal_runtime_restarted"})
 GROUP_RESUME_CONCURRENCY = 2
 _WAIT_SECONDS = 30.0
 _MAX_WAIT_ROUNDS = 4
+_PERMANENT_REFUSAL_CODES = frozenset(
+    {"bad_request", "not_found", "invalid_params", "invalid_request", "unsupported_harness"}
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -41,6 +44,14 @@ class DormantSession:
     description: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class ResumeOutcome:
+    """Result of attempting one silent dormant resume."""
+
+    status: Literal["succeeded", "permanent_failure", "transient_failure"]
+    participant_id: str | None = None
+
+
 @dataclass(slots=True)
 class DormantState:
     """Mutable session-local state for dormant discovery and active group resumes."""
@@ -51,6 +62,10 @@ class DormantState:
     resuming_ids: set[str] = field(default_factory=set)
     resuming_groups: set[str] = field(default_factory=set)
     just_resumed_ids: set[str] = field(default_factory=set)
+    #: App-wide cap across every active group resume so total concurrent spawns stay <= 2.
+    resume_semaphore: asyncio.Semaphore = field(
+        default_factory=lambda: asyncio.Semaphore(GROUP_RESUME_CONCURRENCY)
+    )
 
 
 def is_unexpected_dormant(
@@ -62,7 +77,7 @@ def is_unexpected_dormant(
     """Classify one dead participant; return a DormantSession only when safely resumable."""
     if participant.status != "dead":
         return None
-    if participant.termination_reason not in UNEXPECTED_TERMINATION_REASONS:
+    if participant.termination_reason not in RESTART_TERMINATION_REASONS:
         return None
     if participant.resume_state != "resumable":
         return None
@@ -94,11 +109,13 @@ async def probe_dormant_sessions(
 ) -> tuple[dict[str, DormantSession], set[str]]:
     """Inspect non-live grouped member ids; return (dormant, stale_ids_to_prune).
 
-    Transient transport failures never prune so a temporary daemon disconnect cannot
-    erase saved group sessions.
+    Transient transport errors and unavailable/uninstalled harnesses never prune so a
+    temporary daemon disconnect or unstable PATH after reboot cannot erase saved groups.
     """
     dormant: dict[str, DormantSession] = {}
     stale: set[str] = set()
+    if not installed_harnesses:
+        return dormant, stale
     for participant_id in candidate_ids:
         if participant_id.startswith("%"):
             continue  # tmux program pane id, not a Theater participant
@@ -119,6 +136,12 @@ async def probe_dormant_sessions(
             continue
         if participant.status != "dead":
             continue  # still live in daemon (e.g. awaiting bridge restart reconciliation)
+        if (
+            participant.termination_reason in RESTART_TERMINATION_REASONS
+            and participant.resume_state == "resumable"
+            and participant.harness not in installed_harnesses
+        ):
+            continue  # harness binary absent or not yet on PATH: keep saved membership intact
         session = is_unexpected_dormant(
             participant,
             installed_harnesses=installed_harnesses,
@@ -137,20 +160,20 @@ async def resume_dormant_session(
     session: DormantSession,
     *,
     approval: str,
-) -> str | None:
-    """Resume one dormant session silently; return the new participant id or None."""
+) -> ResumeOutcome:
+    """Resume one dormant session silently, distinguishing permanent vs transient failures."""
     client = client_factory()
     owned = client is not root_client
     try:
-        accepted = await _submit_resume(client, session, approval=approval)
+        accepted, permanent = await _submit_resume(client, session, approval=approval)
         if accepted is None:
-            return None
+            return ResumeOutcome("permanent_failure" if permanent else "transient_failure")
         return await _await_spawn(client, accepted)
     except asyncio.CancelledError:
         raise
     except Exception as exc:
         logger.debug("dormant resume failed for %s: %s", session.participant_id, exc)
-        return None
+        return ResumeOutcome("transient_failure")
     finally:
         if owned:
             with contextlib.suppress(Exception):
@@ -162,8 +185,8 @@ async def _submit_resume(
     session: DormantSession,
     *,
     approval: str,
-) -> AcceptedOperation | None:
-    """Submit spawn(resume=...), retrying once without name if another live agent owns it."""
+) -> tuple[AcceptedOperation | None, bool]:
+    """Submit spawn(resume=...); return (accepted, permanent_failure)."""
     names: tuple[str | None, ...] = (session.name, None) if session.name else (None,)
     for index, name in enumerate(names):
         try:
@@ -175,13 +198,16 @@ async def _submit_resume(
             if name is not None:
                 kwargs["name"] = name
             return (
-                await client.participants.spawn(
-                    session.harness,
-                    None,
-                    approval,
-                    **kwargs,  # type: ignore[arg-type]
-                )
-            ).value
+                (
+                    await client.participants.spawn(
+                        session.harness,
+                        None,
+                        approval,
+                        **kwargs,  # type: ignore[arg-type]
+                    )
+                ).value,
+                False,
+            )
         except FrontendResponseError as exc:
             if exc.value.code == "name_taken" and index == 0 and len(names) > 1:
                 continue
@@ -191,7 +217,7 @@ async def _submit_resume(
                 exc.value.code,
                 exc.value.message,
             )
-            return None
+            return None, exc.value.code in _PERMANENT_REFUSAL_CODES
         except (
             FrontendTransportError,
             FrontendClientError,
@@ -200,15 +226,17 @@ async def _submit_resume(
             TypeError,
         ) as exc:
             logger.debug("dormant resume error for %s: %s", session.participant_id, exc)
-            return None
-    return None
+            return None, False
+    return None, True
 
 
-async def _await_spawn(client: FrontendClient, accepted: AcceptedOperation) -> str | None:
+async def _await_spawn(client: FrontendClient, accepted: AcceptedOperation) -> ResumeOutcome:
     if accepted.state == "succeeded":
-        return accepted.participant_id
+        return ResumeOutcome("succeeded", accepted.participant_id)
+    if accepted.state == "failed":
+        return ResumeOutcome("permanent_failure")
     if accepted.state not in {"pending", "accepted", "running"}:
-        return None
+        return ResumeOutcome("transient_failure")
     for _ in range(_MAX_WAIT_ROUNDS):
         try:
             observed = (
@@ -222,7 +250,7 @@ async def _await_spawn(client: FrontendClient, accepted: AcceptedOperation) -> s
             ResponseValidationError,
             TypeError,
         ):
-            return None
+            return ResumeOutcome("transient_failure")
         if observed.timed_out:
             continue
         operation = observed.operation
@@ -231,18 +259,20 @@ async def _await_spawn(client: FrontendClient, accepted: AcceptedOperation) -> s
             if isinstance(result, Mapping):
                 new_id = result.get("participant_id")
                 if isinstance(new_id, str) and new_id:
-                    return new_id
-            return accepted.participant_id
+                    return ResumeOutcome("succeeded", new_id)
+            return ResumeOutcome("succeeded", accepted.participant_id)
+        if operation.state == "failed":
+            return ResumeOutcome("permanent_failure")
         if operation.state not in {"pending", "accepted", "running"}:
-            return None
-    return None
+            return ResumeOutcome("transient_failure")
+    return ResumeOutcome("transient_failure")
 
 
 __all__ = [
     "GROUP_RESUME_CONCURRENCY",
-    "UNEXPECTED_TERMINATION_REASONS",
     "DormantSession",
     "DormantState",
+    "ResumeOutcome",
     "is_unexpected_dormant",
     "probe_dormant_sessions",
     "resume_dormant_session",

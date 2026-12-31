@@ -160,9 +160,6 @@ class ControlActions(_AppBase):
                         result.reason or "could not release staged pane",
                     )
                 self._show_stage_result(result)
-        if self._tree_layout.container_of(participant_id) in self._tree_layout.groups:
-            self._tree_layout.unplace(participant_id)
-            self._save_tree_layout()
         # A kill announces itself: the row leaves with the reverse reveal, roots included.
         self.query_one(ParticipantTree).announce_kill(participant_id)
         return await self._actions.terminate(participant_id)

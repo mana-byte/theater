@@ -8,6 +8,7 @@ from types import MappingProxyType, SimpleNamespace
 
 from regie.dormant import (
     DormantSession,
+    ResumeOutcome,
     is_unexpected_dormant,
     probe_dormant_sessions,
     resume_dormant_session,
@@ -62,7 +63,6 @@ def _participant(
 
 def test_tree_layout_saved_names_round_trip_and_v2_compat(tmp_path: Path) -> None:
     path = tmp_path / "tree-layout.json"
-    # Legacy v2 file without saved_names loads cleanly.
     path.write_text(
         json.dumps(
             {
@@ -86,7 +86,6 @@ def test_tree_layout_saved_names_round_trip_and_v2_compat(tmp_path: Path) -> Non
     assert warning is None
     assert reloaded.saved_names == {"p1": "billing-fix"}
 
-    # Moving out of groups drops the saved alias.
     reloaded.unplace("p1")
     assert reloaded.saved_names == {}
 
@@ -110,13 +109,13 @@ def test_tree_layout_nested_root_resolution_replace_and_dormant_delete() -> None
     assert layout.orders[inner] == ["p2-new"]
     assert layout.saved_names == {"p2-new": "worker-two"}
 
-    # Deleting outer when inner has no live members drops the whole dormant tree.
-    assert layout.delete_group(outer, live_ids=()) is True
+    # Deleting outer when the tree has dormant members drops dormant subgroups cleanly.
+    assert layout.delete_group(outer, live_ids=(), dormant_ids={"p1", "p2-new", "p3"}) is True
     assert layout.groups == {}
     assert layout.saved_names == {}
 
 
-def test_tree_layout_delete_group_keeps_subgroup_with_live_member() -> None:
+def test_tree_layout_delete_group_keeps_live_and_empty_subgroups_when_not_dormant() -> None:
     layout = TreeLayout()
     outer = layout.create_group("Outer")
     dormant_sub = layout.create_group("DormantSub", container_key=outer)
@@ -124,11 +123,17 @@ def test_tree_layout_delete_group_keeps_subgroup_with_live_member() -> None:
     layout.place("dead-1", dormant_sub)
     layout.place("live-1", live_sub)
 
-    assert layout.delete_group(outer, live_ids=["live-1"]) is True
+    assert layout.delete_group(outer, live_ids=["live-1"], dormant_ids={"dead-1"}) is True
     assert outer not in layout.groups
     assert dormant_sub not in layout.groups
     assert live_sub in layout.groups
     assert live_sub in layout.orders[""]
+
+    # Deleting an ordinary non-dormant group preserves an empty subgroup.
+    live_outer = layout.create_group("LiveOuter")
+    empty_sub = layout.create_group("EmptySub", container_key=live_outer)
+    assert layout.delete_group(live_outer, live_ids=(), dormant_ids=()) is True
+    assert empty_sub in layout.groups
 
 
 def test_is_unexpected_dormant_filters_strictly() -> None:
@@ -144,7 +149,6 @@ def test_is_unexpected_dormant_filters_strictly() -> None:
         )
         is not None
     )
-    # Normal exit / manual kill / spawn failure / non-resumable / missing fields are rejected.
     for kwargs in (
         {"termination_reason": None},
         {"termination_reason": "spawn_failed"},
@@ -166,9 +170,14 @@ def test_is_unexpected_dormant_filters_strictly() -> None:
         )
 
 
-async def test_probe_dormant_sessions_prunes_only_definitive_non_dormant() -> None:
+async def test_probe_dormant_sessions_never_prunes_empty_catalog_or_missing_harness() -> None:
     records = {
         "restart-ok": _participant("restart-ok", termination_reason="terminal_runtime_restarted"),
+        "missing-cli": _participant(
+            "missing-cli",
+            harness="claude",
+            termination_reason="terminal_runtime_restarted",
+        ),
         "normal-exit": _participant("normal-exit", termination_reason=None),
         "still-live": _participant("still-live", status="idle", termination_reason=None),
     }
@@ -184,9 +193,20 @@ async def test_probe_dormant_sessions_prunes_only_definitive_non_dormant() -> No
             return SimpleNamespace(value=records[pid])
 
     client = SimpleNamespace(participants=_FakeParticipants())
+    # Empty catalog must never prune anything.
+    found_empty, stale_empty = await probe_dormant_sessions(
+        client,  # type: ignore[arg-type]
+        ["restart-ok", "missing-cli", "normal-exit"],
+        saved_names={},
+        installed_harnesses=set(),
+    )
+    assert found_empty == {}
+    assert stale_empty == set()
+
+    # Uninstalled harness is skipped without pruning; only definitive non-dormant rows prune.
     found, stale = await probe_dormant_sessions(
         client,  # type: ignore[arg-type]
-        ["restart-ok", "normal-exit", "still-live", "gc-gone", "transient", "%42"],
+        ["restart-ok", "missing-cli", "normal-exit", "still-live", "gc-gone", "transient", "%42"],
         saved_names={"restart-ok": "my-chat"},
         installed_harnesses={"codex"},
     )
@@ -204,7 +224,9 @@ async def test_resume_dormant_session_retries_without_name_on_name_taken() -> No
             if kwargs.get("name") == "taken-alias":
                 raise FrontendResponseError(
                     Response(
-                        request_id=1, ok=False, error=ErrorValue("name_taken", "already in use")
+                        request_id=1,
+                        ok=False,
+                        error=ErrorValue("name_taken", "already in use"),
                     )
                 )
             return SimpleNamespace(
@@ -215,13 +237,13 @@ async def test_resume_dormant_session_retries_without_name_on_name_taken() -> No
 
     client = SimpleNamespace(participants=_Participants(), operations=SimpleNamespace())
     session = DormantSession("old-id", "codex", "/tmp/repo", "sess-1", name="taken-alias")
-    new_id = await resume_dormant_session(
+    outcome = await resume_dormant_session(
         lambda: client,  # type: ignore[arg-type]
         client,  # type: ignore[arg-type]
         session,
         approval="manual",
     )
-    assert new_id == "new-id"
+    assert outcome == ResumeOutcome("succeeded", "new-id")
     assert len(calls) == 2
     assert calls[0]["name"] == "taken-alias"
     assert calls[0]["approval"] == "manual"
@@ -229,8 +251,8 @@ async def test_resume_dormant_session_retries_without_name_on_name_taken() -> No
     assert "name" not in calls[1]
 
 
-async def test_resume_dormant_session_waits_for_operation_and_fails_silently() -> None:
-    class _Participants:
+async def test_resume_dormant_session_distinguishes_permanent_vs_transient_failure() -> None:
+    class _PendingParticipants:
         async def spawn(self, harness, prompt, approval, **kwargs):
             del harness, prompt, approval, kwargs
             return SimpleNamespace(
@@ -240,8 +262,9 @@ async def test_resume_dormant_session_waits_for_operation_and_fails_silently() -
             )
 
     class _Operations:
-        def __init__(self, state: str) -> None:
+        def __init__(self, state: str, *, timed_out: bool = False) -> None:
             self._state = state
+            self._timed_out = timed_out
 
         async def wait(self, op_id: str, *, wait_seconds: float):
             del wait_seconds
@@ -255,35 +278,58 @@ async def test_resume_dormant_session_waits_for_operation_and_fails_silently() -
                     "target_ids": ["pending-id"],
                     "created_at": 1.0,
                     "updated_at": 1.0,
-                    "result": {"participant_id": "bound-id"}
-                    if self._state == "succeeded"
-                    else None,
+                    "result": (
+                        {"participant_id": "bound-id"} if self._state == "succeeded" else None
+                    ),
                 }
             )
-            return SimpleNamespace(value=SimpleNamespace(timed_out=False, operation=op))
+            return SimpleNamespace(value=SimpleNamespace(timed_out=self._timed_out, operation=op))
+
+    class _TransportFailParticipants:
+        async def spawn(self, *args, **kwargs):
+            del args, kwargs
+            raise FrontendTransportError("daemon restarting")
 
     session = DormantSession("old-id", "codex", "/tmp/repo", "sess-1")
-    ok_client = SimpleNamespace(participants=_Participants(), operations=_Operations("succeeded"))
-    assert (
-        await resume_dormant_session(
-            lambda: ok_client,  # type: ignore[arg-type]
-            ok_client,  # type: ignore[arg-type]
-            session,
-            approval="manual",
-        )
-        == "bound-id"
+    ok_client = SimpleNamespace(
+        participants=_PendingParticipants(), operations=_Operations("succeeded")
     )
+    assert await resume_dormant_session(
+        lambda: ok_client,  # type: ignore[arg-type]
+        ok_client,  # type: ignore[arg-type]
+        session,
+        approval="manual",
+    ) == ResumeOutcome("succeeded", "bound-id")
 
-    fail_client = SimpleNamespace(participants=_Participants(), operations=_Operations("failed"))
-    assert (
-        await resume_dormant_session(
-            lambda: fail_client,  # type: ignore[arg-type]
-            fail_client,  # type: ignore[arg-type]
-            session,
-            approval="manual",
-        )
-        is None
+    fail_client = SimpleNamespace(
+        participants=_PendingParticipants(), operations=_Operations("failed")
     )
+    assert await resume_dormant_session(
+        lambda: fail_client,  # type: ignore[arg-type]
+        fail_client,  # type: ignore[arg-type]
+        session,
+        approval="manual",
+    ) == ResumeOutcome("permanent_failure")
+
+    timeout_client = SimpleNamespace(
+        participants=_PendingParticipants(), operations=_Operations("pending", timed_out=True)
+    )
+    assert await resume_dormant_session(
+        lambda: timeout_client,  # type: ignore[arg-type]
+        timeout_client,  # type: ignore[arg-type]
+        session,
+        approval="manual",
+    ) == ResumeOutcome("transient_failure")
+
+    transport_client = SimpleNamespace(
+        participants=_TransportFailParticipants(), operations=SimpleNamespace()
+    )
+    assert await resume_dormant_session(
+        lambda: transport_client,  # type: ignore[arg-type]
+        transport_client,  # type: ignore[arg-type]
+        session,
+        approval="manual",
+    ) == ResumeOutcome("transient_failure")
 
 
 def test_tree_for_projection_renders_dormant_only_inside_groups_with_recursive_count() -> None:
@@ -292,7 +338,7 @@ def test_tree_for_projection_renders_dormant_only_inside_groups_with_recursive_c
     inner = layout.create_group("Auth", container_key=outer)
     layout.place("d1", outer)
     layout.place("d2", inner)
-    layout.orders[""].append("d-root")  # root entries must never render as dormant
+    layout.orders[""].append("d-root")
 
     projection = StateProjection(
         cursor=EventCursor("epoch-1", 1),
@@ -313,5 +359,4 @@ def test_tree_for_projection_renders_dormant_only_inside_groups_with_recursive_c
     assert outer_node["kind"] == "separator"
     assert outer_node["count"] == 2
     assert outer_node["dormant_count"] == 2
-    child_ids = [child["id"] for child in outer_node["children"]]
-    assert child_ids == [inner, "d1"]
+    assert [child["id"] for child in outer_node["children"]] == [inner, "d1"]

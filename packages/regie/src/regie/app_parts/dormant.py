@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Sequence
+from contextlib import nullcontext
 from functools import cached_property
 
 from regie.app_parts._shared import _AppBase, logger
 from regie.app_parts.projection import attempt_catch_up
 from regie.dormant import (
-    GROUP_RESUME_CONCURRENCY,
     DormantSession,
     DormantState,
+    ResumeOutcome,
     probe_dormant_sessions,
     resume_dormant_session,
 )
@@ -42,7 +43,7 @@ class DormantGroups(_AppBase):
             {participant_id: item.name for participant_id, item in live.items()}
         ):
             self._save_tree_layout()
-        if not self._catalog_ready.is_set() or self._closed:
+        if not self._catalog_ready.is_set() or not self._installed_harnesses or self._closed:
             return
         candidates = [
             participant_id
@@ -65,6 +66,9 @@ class DormantGroups(_AppBase):
         async with self._dormant.probe_lock:
             if self._closed:
                 return
+            installed = {entry.name for entry in self._installed_harnesses}
+            if not installed:
+                return
             projection = self._state.projection
             live = projection.participants if projection is not None else {}
             grouped = set(self._tree_layout.all_grouped_member_ids())
@@ -81,7 +85,6 @@ class DormantGroups(_AppBase):
             ]
             if not pending:
                 return
-            installed = {entry.name for entry in self._installed_harnesses}
             async with self._resume_discovery_lock:
                 found, stale = await probe_dormant_sessions(
                     self._clients.resume,
@@ -133,7 +136,7 @@ class DormantGroups(_AppBase):
         return self._dormant_for_root_group(key[1]) is not None
 
     def resume_dormant_group(self, group_or_item_id: str) -> bool:
-        """Resume every dormant session in the outermost owning group tree (max 2 at a time)."""
+        """Resume every dormant session in the outermost owning group tree (max 2 app-wide)."""
         resolved = self._dormant_for_root_group(group_or_item_id)
         if resolved is None:
             return False
@@ -158,17 +161,17 @@ class DormantGroups(_AppBase):
         return spawn_approval(choice)
 
     async def _run_group_resume(self, root_group: str, sessions: list[DormantSession]) -> None:
-        semaphore = asyncio.Semaphore(GROUP_RESUME_CONCURRENCY)
+        semaphore = self._dormant.resume_semaphore
 
         async def resume_one(session: DormantSession) -> None:
-            new_id: str | None = None
+            outcome = ResumeOutcome("transient_failure")
             try:
                 async with semaphore:
                     if self._closed:
                         return
                     approval = self._silent_spawn_approval(session.harness)
                     if approval is not None:
-                        new_id = await resume_dormant_session(
+                        outcome = await resume_dormant_session(
                             self._clients.action_client,
                             self.client,
                             session,
@@ -178,18 +181,21 @@ class DormantGroups(_AppBase):
                 raise
             except Exception as exc:
                 logger.debug("group resume failed for %s: %s", session.participant_id, exc)
-                new_id = None
+                outcome = ResumeOutcome("transient_failure")
             finally:
                 self._dormant.resuming_ids.discard(session.participant_id)
-                self._dormant.sessions.pop(session.participant_id, None)
-                self._dormant.probed.discard(session.participant_id)
-                if new_id is not None:
-                    self._dormant.just_resumed_ids.add(new_id)
-                    self._tree_layout.replace_member(session.participant_id, new_id)
+                if outcome.status == "succeeded" and outcome.participant_id is not None:
+                    self._dormant.sessions.pop(session.participant_id, None)
+                    self._dormant.probed.discard(session.participant_id)
+                    self._dormant.just_resumed_ids.add(outcome.participant_id)
+                    self._tree_layout.replace_member(session.participant_id, outcome.participant_id)
                     self._save_tree_layout()
-                elif not self._closed:
+                elif outcome.status == "permanent_failure" and not self._closed:
+                    self._dormant.sessions.pop(session.participant_id, None)
+                    self._dormant.probed.discard(session.participant_id)
                     self._tree_layout.prune_members({session.participant_id})
                     self._save_tree_layout()
+                # Transient failure or cancellation: keep dormant row & layout membership intact.
                 if self._view_active and (projection := self._state.projection) is not None:
                     self._show_projection(projection)
 
@@ -200,8 +206,6 @@ class DormantGroups(_AppBase):
             for session in sessions:
                 self._dormant.resuming_ids.discard(session.participant_id)
             if not self._closed and self._view_active:
-                from contextlib import nullcontext
-
                 await attempt_catch_up(self._state, phase=nullcontext())
                 if (projection := self._state.projection) is not None:
                     self._show_projection(projection)

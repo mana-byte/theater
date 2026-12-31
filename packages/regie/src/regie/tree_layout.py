@@ -209,20 +209,28 @@ class TreeLayout:
             record["collapsed"] = True
         return True
 
-    def delete_group(self, group_id: str, *, live_ids: Collection[str] | None = None) -> bool:
+    def delete_group(
+        self,
+        group_id: str,
+        *,
+        live_ids: Collection[str] | None = None,
+        dormant_ids: Collection[str] | None = None,
+    ) -> bool:
         """Delete a group: rows return to default containers, live subgroups move up.
 
-        When *live_ids* is given, descendant subgroups with no live members are deleted
-        with the group so dismissing a dormant group tree takes one action.
+        When deleting a group tree that contains dormant sessions, descendant subgroups
+        with no live members are deleted with it so dismissing a dormant tree takes one action.
         """
         if group_id not in self.groups:
             return False
         drop_subgroups: set[str] = set()
-        if live_ids is not None:
-            living = set(live_ids)
-            for candidate in self.group_tree_ids(group_id)[1:]:
-                if not any(m in living for m in self.group_member_ids(candidate)):
-                    drop_subgroups.add(candidate)
+        if live_ids is not None and dormant_ids:
+            dormant = set(dormant_ids)
+            if any(m in dormant for m in self.group_member_ids(group_id)):
+                living = set(live_ids)
+                for candidate in self.group_tree_ids(group_id)[1:]:
+                    if not any(m in living for m in self.group_member_ids(candidate)):
+                        drop_subgroups.add(candidate)
         self.groups.pop(group_id, None)
         parent_key = self.container_of(group_id) or ""
         parent = self.orders.get(parent_key, [])

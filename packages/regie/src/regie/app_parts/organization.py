@@ -268,9 +268,13 @@ class TreeOrganization(_AppBase):
     def delete_separator(self, separator_id: str) -> None:
         """Delete a group: live rows return to default containers, dormant subtrees drop."""
         projection = self._state.projection
-        live_ids = self._active_row_ids(projection) if projection is not None else ()
+        live_ids = self._active_row_ids(projection) if projection is not None else None
         before_members = self._tree_layout.group_member_ids(separator_id)
-        if not self._tree_layout.delete_group(separator_id, live_ids=live_ids):
+        if not self._tree_layout.delete_group(
+            separator_id,
+            live_ids=live_ids,
+            dormant_ids=self._dormant.sessions,
+        ):
             return
         still_grouped = set(self._tree_layout.all_grouped_member_ids())
         self._clear_dormant_members([m for m in before_members if m not in still_grouped])
