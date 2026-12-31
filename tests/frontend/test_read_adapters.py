@@ -334,3 +334,51 @@ async def test_usage_by_participant_filters_ids_and_since(daemon, diagnostics_di
     _validate("frontend.usage.by_participant", responses[2])
     assert responses[2]["result"]["truncated"] is True
     assert responses[2]["result"]["participants"][0]["participant_id"] == "participant-b"
+
+
+async def test_participant_get_exposes_termination_reason(daemon, diagnostics_dispatch):
+    del diagnostics_dispatch
+    from theater.constants.daemon import TERMINAL_RUNTIME_RESTART_TERMINATION_REASON
+    from theater.frontend import Participant as PublicParticipant
+    from theater.models import Participant, Status
+
+    daemon.store.upsert_participant(
+        Participant(
+            id="dead-restart-1",
+            harness="codex",
+            tier="spawned",
+            status=Status.DEAD,
+            cwd="/tmp/repo",
+            termination_reason=TERMINAL_RUNTIME_RESTART_TERMINATION_REASON,
+            terminated_at=100.0,
+        )
+    )
+    daemon.store.upsert_participant(
+        Participant(
+            id="dead-normal-1",
+            harness="codex",
+            tier="spawned",
+            status=Status.DEAD,
+            cwd="/tmp/repo",
+            termination_reason=None,
+            terminated_at=100.0,
+        )
+    )
+
+    responses = await exchange(
+        [
+            _handshake(),
+            request(2, "frontend.participants.get", {"participant_id": "dead-restart-1"}),
+            request(3, "frontend.participants.get", {"participant_id": "dead-normal-1"}),
+        ]
+    )
+
+    _validate("frontend.participants.get", responses[1])
+    _validate("frontend.participants.get", responses[2])
+    restart_dto = PublicParticipant.from_wire(responses[1]["result"])
+    normal_dto = PublicParticipant.from_wire(responses[2]["result"])
+    assert restart_dto.termination_reason == TERMINAL_RUNTIME_RESTART_TERMINATION_REASON
+    assert normal_dto.termination_reason is None
+    assert (
+        restart_dto.to_wire()["termination_reason"] == TERMINAL_RUNTIME_RESTART_TERMINATION_REASON
+    )

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import contextlib
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Collection, Mapping, Sequence
 from typing import Literal, cast
 
 from textual import events
@@ -14,6 +14,7 @@ from textual.timer import Timer
 from textual.widget import Widget
 from textual.widgets import Label
 
+from regie.dormant import DormantSession
 from regie.marks import MarkKind, RowMark
 from regie.menu import MenuItem, MenuView, menu_nodes
 from regie.motions.retirement import LeafRetirementController
@@ -42,7 +43,7 @@ from theater.frontend import StateProjection
 
 def _is_participant_key(key: Key) -> bool:
     """Whether a row is an interactive managed or unmanaged leaf."""
-    return key[0] in {"p", "u"}
+    return key[0] in {"p", "d", "u"}
 
 
 def _is_managed_key(key: Key) -> bool:
@@ -220,6 +221,8 @@ class ParticipantTree(TreeMotion, TreeMenu, VerticalScroll):
         layout: TreeLayout | None = None,
         pending_spawn: Mapping[str, object] | None = None,
         marks: Mapping[str, RowMark] | None = None,
+        dormant: Mapping[str, DormantSession] | None = None,
+        resuming_ids: Collection[str] = (),
     ) -> str | None:
         old_keys = self.selectable_keys
         try:
@@ -234,6 +237,8 @@ class ParticipantTree(TreeMotion, TreeMenu, VerticalScroll):
             pending_spawn=pending_spawn,
             marks=marks,
             programs=unmanaged,
+            dormant=dormant,
+            resuming_ids=resuming_ids,
         )
         self._hidden_owner = _hidden_owners(tree)
         reasons = stage_reasons or {}

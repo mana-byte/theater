@@ -17,7 +17,7 @@ def _is_menu_key(key: Key | None) -> bool:
 
 
 def _is_selectable_key(key: Key) -> bool:
-    return key[0] in {"p", "s", "u", "g", "m"}
+    return key[0] in {"p", "d", "s", "u", "g", "m"}
 
 
 def selectable_keys(lines: Sequence[RenderedLine]) -> tuple[Key, ...]:

@@ -115,6 +115,7 @@ class SeparatorRow(RenameableRow):
             count=None if self.renaming else int(self._node.get("count") or 0),
             collapsed=bool(self._node.get("collapsed")),
             status=self.fold_status,
+            dormant_count=int(self._node.get("dormant_count") or 0),
             frame=self._frame,
             is_first_root=self._is_first_root,
             overlay=self._overlay or self._highlight,  # a live route takes over

@@ -54,6 +54,7 @@ class SeparatorNode(TypedDict):
     folded_agents: NotRequired[list[TreeNode]]
     folded: NotRequired[list[str]]
     folded_status: NotRequired[str | None]
+    dormant_count: NotRequired[int]
     stage_reason: NotRequired[str]
 
 
@@ -85,7 +86,24 @@ class ProgramNode(TypedDict):
     children: list[TreeNode]
 
 
-type TreeNode = ParticipantNode | SeparatorNode | PendingSpawnNode | ProgramNode
+class DormantNode(TypedDict):
+    """An unexpectedly stopped grouped participant awaiting whole-group resume."""
+
+    id: str
+    kind: Literal["dormant"]
+    tier: str
+    harness: str
+    icon: str | None
+    status: str
+    cwd: str | None
+    name: str | None
+    description: str | None
+    addressable: bool
+    stage_reason: NotRequired[str]
+    children: list[TreeNode]
+
+
+type TreeNode = ParticipantNode | DormantNode | SeparatorNode | PendingSpawnNode | ProgramNode
 
 
 class RawRenderNode(TypedDict, total=False):
@@ -115,6 +133,7 @@ class RawRenderNode(TypedDict, total=False):
     count: int
     folded: list[str]
     folded_status: str | None
+    dormant_count: int
     #: Options-menu rows: what is drawn, in which style, and whether the root is unfolded.
     title: str
     help: str | None

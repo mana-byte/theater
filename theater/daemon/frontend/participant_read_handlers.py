@@ -240,6 +240,7 @@ async def participant_to_wire(
         "trusted_identity": trusted_identity,
         "transcript_identity": _transcript_identity(daemon, participant),
         "resume_state": resume_state(participant, peers),
+        "termination_reason": participant.termination_reason,
         "created_at": participant.created_at,
         "last_activity": participant.last_activity,
         "actions": actions,

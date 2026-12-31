@@ -71,6 +71,19 @@ class MenuActions(_AppBase):
         items = [
             self._menu_spawn(),
             self._menu_programs(),
+            *(
+                [
+                    MenuItem(
+                        "resume_group",
+                        "Resume group",
+                        "bring back all dormant sessions in this group",
+                        run=partial(self.resume_dormant_group, origin[1]),
+                        shortcut="⏎",
+                    )
+                ]
+                if origin is not None and self.has_dormant_in_group_tree(origin)
+                else []
+            ),
             MenuItem(
                 "resume",
                 "Resume",

@@ -95,6 +95,7 @@ class StartupLoading(_AppBase):
     async def _load_initial_catalog(self) -> bool:
         try:
             loaded = await startup_stage("catalog", self._load_catalog)
+            self._catalog_ready.set()
             if self._projection_ready.is_set() and self._state.projection is not None:
                 self._show_projection(self._state.projection)
             return loaded

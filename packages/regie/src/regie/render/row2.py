@@ -69,6 +69,10 @@ def status_glyph(
         return spinner_frame(frame), "$primary"
     if status == "awaiting_input":
         return "!", "$warning"
+    if status == "dormant":
+        return "◌", "$text dim"
+    if status == "resuming":
+        return spinner_frame(frame), "$text dim"
     if status == "dead":
         return "✗", "$error"
     if status == "idle":
